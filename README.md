@@ -25,8 +25,12 @@ Any path under `/pub/` works as it does on `api.chess.com`. There are two change
 
 ## Test and deploy
 
+Use Node 22.19 or later.
+
+    npm install
+    npm run typecheck
     npm test
-    npx wrangler deploy
+    npm run deploy
     npx wrangler secret put CONTACT
 
 `CONTACT` is an email address. The Worker sends it to chess.com in the user agent, as chess.com asks. It is a secret, so it is not in this repository. A deploy keeps it, so set it only once.
