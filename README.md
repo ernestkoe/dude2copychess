@@ -66,8 +66,26 @@ Use Node 22.19 or later.
 
         npx wrangler secret put CONTACT
 
-Both are secrets, so they are not in this repository. A deploy keeps them, so set them only once. To change the key, do steps 2 and 3 again.
+Both are secrets, so they are not in this repository. A deploy keeps them, so set them only once. Cloudflare never shows a secret again, so keep a copy of the access key as described in [Look after the key](#look-after-the-key).
 
 If you connect the repository to Cloudflare, use `npm run build` as the build command, so that a change that fails a check never goes live.
 
 If you have more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` so that the commands use the right one.
+
+## Look after the key
+
+The commands below are for a Mac. On another system, use its own clipboard commands in place of `pbcopy` and `pbpaste`.
+
+**Keep a copy.** Save the key in a password manager, such as 1Password. This puts it on the clipboard without showing it:
+
+    pbcopy < ~/.dude2copychess-key
+
+Leave the key file where it is, because `sync.ts` and the `curl` examples read it. Do not put the key in a URL, a chat, an issue or this repository.
+
+**Use another computer, or bring back a lost file.** Copy the key from your password manager, then run:
+
+    (umask 077; pbpaste > ~/.dude2copychess-key)
+
+**Replace a key that is lost or leaked.** Do steps 2 and 3 of [Set up](#set-up) again. You do not need to deploy. The old key then stops working, so save the new one in your password manager and on each computer that uses it.
+
+A person with the key can use your Worker to read public chess.com data and can use up your request limits. They cannot change anything, and the key gives no access to your Cloudflare or chess.com account.
