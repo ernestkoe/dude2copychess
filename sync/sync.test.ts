@@ -8,12 +8,12 @@ import { sync } from "./sync.ts";
 type Months = Record<string, string[] | (() => Response)>;
 let dir: string, date: string;
 let players: Record<string, Months>;
-let calls: string[];
+let calls: string[], keys: Set<string | null>;
 
 const game = (id: string, end = "1-0") =>
   `[Event "Live Chess"]\n[Result "1-0"]\n[Link "https://www.chess.com/game/live/${id}"]\n\n1. e4 {[%clk 0:10:00]} ${end}`;
 const run = (...users: string[]) =>
-  sync({ server: "https://proxy.test/", users, dir, log: () => {}, sleep: async () => {} });
+  sync({ server: "https://proxy.test/", key: "k1", users, dir, log: () => {}, sleep: async () => {} });
 const pgnFiles = async (user: string) =>
   (await readdir(join(dir, user))).filter((n) => n.endsWith(".pgn")).sort();
 const ids = async (user: string) => {
@@ -30,7 +30,9 @@ beforeEach(async () => {
   date = "Thu, 31 Dec 2026 12:00:00 GMT";
   players = {};
   calls = [];
-  globalThis.fetch = async (input) => {
+  keys = new Set();
+  globalThis.fetch = async (input, init) => {
+    keys.add(new Headers(init?.headers).get("authorization"));
     const path = new URL(String(input)).pathname;
     calls.push(path);
     const m = path.match(/^\/pub\/player\/(\w+)\/games\/(?:archives|(\d{4})\/(\d{2})\/pgn)$/);
@@ -153,6 +155,23 @@ test("an empty month and a damaged list of months are checked again", async () =
   players.bob["2026-09"] = [game("b")];
   assert.equal((await run("bob"))[0]!.added, 1);
   assert.deepEqual(await ids("bob"), ["a", "b"]);
+});
+
+test("every request carries the key, and only over https", async () => {
+  players.bob = { "2026-10": [game("a")] };
+  await run("bob");
+  assert.deepEqual([...keys], ["Bearer k1"]);
+  calls = [];
+  await assert.rejects(sync({ server: "http://proxy.test", key: "k1", users: ["bob"], dir }), /https/);
+  assert.deepEqual(calls, []);
+});
+
+test("a refused key stops the run at once", async () => {
+  globalThis.fetch = async (input) => { calls.push(String(input)); return new Response("", { status: 401 }); };
+  const results = await run("bob", "amy");
+  assert.match(results[0]!.problems.join(), /refused the access key/);
+  assert.deepEqual(results[1]!.problems, ["not checked"]);
+  assert.equal(calls.length, 1);
 });
 
 test("a username cannot leave its folder", async () => {

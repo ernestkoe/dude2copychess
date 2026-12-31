@@ -6,9 +6,11 @@
 // folder, and the script never changes or deletes a file that holds games.
 
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+const KEY_FILE = join(homedir(), ".dude2copychess-key");
 const MAX_TRIES = 4;
 // The months that are complete, each with the IDs of its games. This only saves
 // requests: a month is skipped only while all of its games are still in the files.
@@ -19,6 +21,7 @@ type Game = { id: string | undefined; complete: boolean; pgn: string };
 
 export interface Options {
   server: string;
+  key: string;
   users: string[];
   dir: string;
   log?: (line: string) => void;
@@ -32,7 +35,8 @@ export interface Result {
   problems: string[];
 }
 
-class RateLimited extends Error {}
+// Every further request would fail the same way, so the run ends.
+class StopRun extends Error {}
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -79,25 +83,30 @@ async function writeWhole(path: string, content: string): Promise<void> {
   await rename(temp, path);
 }
 
-async function get(url: string, { log, sleep }: Required<Options>): Promise<{ body: string; at: number }> {
+async function get(url: string, { key, log, sleep }: Required<Options>): Promise<{ body: string; at: number }> {
   for (let tries = 1; ; tries++) {
     let problem: string;
     let limited = false;
     let wait = 5;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      const res = await fetch(url, {
+        headers: { authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(60_000),
+      });
       const body = await res.text();
       // The server's clock decides when a month is over. This one may be wrong.
       if (res.ok) return { body, at: Date.parse(res.headers.get("date") ?? "") || Date.now() };
+      if (res.status === 401) throw new StopRun("the server refused the access key");
       problem = `the server answered ${res.status}`;
       limited = res.status === 429;
       if (!limited && res.status < 500) throw new Error(problem);
       if (limited) wait = Math.min(Number(res.headers.get("retry-after")) || 60, 120);
     } catch (err) {
+      if (err instanceof StopRun) throw err;
       if (err instanceof Error && err.message.startsWith("the server answered")) throw err;
       problem = `could not reach the server (${message(err)})`;
     }
-    if (tries === MAX_TRIES) throw limited ? new RateLimited("chess.com is limiting requests") : new Error(problem);
+    if (tries === MAX_TRIES) throw limited ? new StopRun("chess.com is limiting requests") : new Error(problem);
     if (limited) log(`  chess.com is limiting requests. Waiting ${wait} s.`);
     await sleep(wait * 1000);
   }
@@ -129,7 +138,7 @@ async function syncUser(user: string, options: Required<Options>): Promise<Resul
     });
   } catch (err) {
     problems.push(`list of months: ${message(err)}`);
-    stop = err instanceof RateLimited;
+    stop = err instanceof StopRun;
   }
 
   const wanted = months.filter((month) => !state[month]?.every((id) => have.has(id)));
@@ -153,7 +162,7 @@ async function syncUser(user: string, options: Required<Options>): Promise<Resul
       }
     } catch (err) {
       problems.push(`${month}: ${message(err)}`);
-      if (err instanceof RateLimited) {
+      if (err instanceof StopRun) {
         stop = true;
         break;
       }
@@ -185,6 +194,11 @@ export async function sync(input: Options): Promise<Result[]> {
     ...input,
     server: input.server.replace(/\/+$/, ""),
   };
+  // The key must not cross the network in plain text.
+  const { protocol, hostname } = new URL(options.server);
+  if (protocol !== "https:" && !["localhost", "127.0.0.1"].includes(hostname)) {
+    throw new Error("The server address must start with https://");
+  }
   // chess.com ignores case in names, so one account must not get two folders.
   const users = [...new Set(input.users.map((user) => user.toLowerCase()))];
   for (const user of users) {
@@ -194,7 +208,7 @@ export async function sync(input: Options): Promise<Result[]> {
   let stopped = false;
   for (const user of users) {
     if (stopped) {
-      options.log(`${user}: PROBLEM, not checked, because chess.com is limiting requests`);
+      options.log(`${user}: PROBLEM, not checked, because the run stopped early`);
       results.push({ user, added: 0, problems: ["not checked"] });
       continue;
     }
@@ -211,7 +225,14 @@ export async function sync(input: Options): Promise<Result[]> {
 }
 
 const USAGE = `Usage: node sync/sync.ts --server https://YOUR-WORKER [--dir games] USERNAME [USERNAME ...]
-You can set DUDE2COPYCHESS_SERVER instead of --server.`;
+You can set DUDE2COPYCHESS_SERVER instead of --server.
+The access key is read from ${KEY_FILE}, or from DUDE2COPYCHESS_KEY.`;
+
+async function readKey(): Promise<string> {
+  const key = process.env.DUDE2COPYCHESS_KEY ?? await readFile(KEY_FILE, "utf8").catch(() => "");
+  if (!key.trim()) throw new Error(`No access key. Put it in ${KEY_FILE}, or set DUDE2COPYCHESS_KEY.`);
+  return key.trim();
+}
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -220,7 +241,7 @@ async function main(): Promise<void> {
   });
   const server = values.server ?? process.env.DUDE2COPYCHESS_SERVER;
   if (!server || positionals.length === 0) throw new Error(USAGE);
-  const results = await sync({ server, users: positionals, dir: values.dir });
+  const results = await sync({ server, key: await readKey(), users: positionals, dir: values.dir });
   if (results.some((result) => result.problems.length > 0)) {
     console.log("Some games may be missing. Run the same command again; nothing is downloaded twice.");
     process.exitCode = 1;
