@@ -2,21 +2,17 @@
 // Any client may use it, if it sends the access key.
 // Not affiliated with chess.com.
 
-const UPSTREAM = "https://api.chess.com";
-const APP = "Dude2CopyChess/1.0";
+import { callUpstream, UPSTREAM, type AppEnv } from "./upstream.ts";
+
+export { Library } from "./library.ts";
+
 // The Workers free plan allows 50 outgoing calls per request. Staying at 40
 // months leaves room for the archive list and for retries.
 const MAX_MONTHS = 40;
 const MAX_RETRIES = 2;
 // A Worker has 128 MB of memory, and a bulk file is held there until complete.
 const MAX_BYTES = 50 * 1024 * 1024;
-const DAY = 86400;
 const PGN_TYPE = "text/plain; charset=utf-8";
-
-// CONTACT is optional, so it is declared here and not in wrangler.jsonc.
-interface AppEnv extends Env {
-  CONTACT?: string;
-}
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -37,13 +33,16 @@ All games as one PGN file:
   ${origin}/pgn/{username}?from=2024-01&to=2024-12
   At most ${MAX_MONTHS} months that contain games per request.
 
+For AI agents, an MCP server that finds and reads the collected games:
+  ${origin}/mcp
+
 The chess.com API, same paths as api.chess.com:
   ${origin}/pub/player/{username}
   ${origin}/pub/player/{username}/games/archives
   ${origin}/pub/player/{username}/games/{YYYY}/{MM}
   ${origin}/pub/player/{username}/games/{YYYY}/{MM}/pgn
 
-chess.com refreshes most data at most once every 12 hours, so new games can lag.
+chess.com can take up to 12 hours to refresh some data. Recent games usually show much sooner.
 API reference: https://www.chess.com/news/view/published-data-api
 `;
 
@@ -58,40 +57,6 @@ function json(value: unknown, status = 200, headers: Record<string, string> = {}
   return new Response(JSON.stringify(value, null, 2) + "\n", {
     status,
     headers: { "content-type": "application/json; charset=utf-8", ...CORS, ...headers },
-  });
-}
-
-// True for a month that ended over two days ago, so its games no longer change.
-// The two days cover chess.com's own refresh delay.
-function isFinishedMonth(path: string): boolean {
-  const m = path.match(/\/games\/(\d{4})\/(\d{2})(\/pgn)?$/);
-  return m !== null && Date.now() > Date.UTC(Number(m[1]), Number(m[2]), 3);
-}
-
-// chess.com asks for contact details here, so it can reach the owner before it
-// blocks the app. The address is the CONTACT secret, to keep it out of the code.
-function userAgent(env: AppEnv): string {
-  return env.CONTACT ? `${APP} (contact: ${env.CONTACT})` : APP;
-}
-
-function callUpstream(
-  env: AppEnv,
-  path: string,
-  { method = "GET", headers = {} }: { method?: string; headers?: Record<string, string> } = {},
-): Promise<Response> {
-  return fetch(UPSTREAM + path, {
-    method,
-    headers: { ...headers, "user-agent": userAgent(env) },
-    // chess.com lets its answers be cached for only 5 seconds, and it blocks for
-    // about a minute after a burst of month requests. Keeping finished months for
-    // a day avoids most of that. Errors are never cached.
-    cf: {
-      cacheEverything: true,
-      cacheTtlByStatus: {
-        ...(isFinishedMonth(path.split("?")[0]!) && { "200-299": DAY }),
-        "400-599": -1,
-      },
-    },
   });
 }
 
@@ -122,6 +87,12 @@ async function refuse(request: Request, env: AppEnv): Promise<Response | null> {
     401,
     { "www-authenticate": "Bearer" },
   );
+}
+
+// One object holds every account's games. It is named, so that a later version can
+// give another group its own.
+function library(env: AppEnv): DurableObjectStub {
+  return env.LIBRARY.get(env.LIBRARY.idFromName("main"));
 }
 
 async function passThrough(request: Request, env: AppEnv, url: URL): Promise<Response> {
@@ -243,8 +214,14 @@ async function allGames(request: Request, env: AppEnv, url: URL, username: strin
 }
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/mcp" && request.method !== "OPTIONS") {
+      // Cloudflare sets ctx.access only after Cloudflare Access has let the person in.
+      // Without Access, the key is the only way in.
+      const refusal = ctx.access ? null : await refuse(request, env);
+      return refusal ?? library(env).fetch(request);
+    }
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text("Read-only: use GET.\n", 405, { allow: "GET, HEAD, OPTIONS" });
@@ -261,5 +238,11 @@ export default {
       return json({ error: "Could not reach chess.com." }, 502);
     }
     return text(`Not found.\n\n${help(url.origin)}`, 404);
+  },
+
+  // Runs every five minutes. The library decides which accounts are due.
+  async scheduled(_controller, env): Promise<void> {
+    const res = await library(env).fetch("https://library/collect", { method: "POST" });
+    if (!res.ok) throw new Error(`The library answered ${res.status}.`);
   },
 } satisfies ExportedHandler<AppEnv>;
