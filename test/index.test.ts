@@ -6,15 +6,18 @@ type Reply = () => Response;
 let calls: { url: string; init: RequestInit & { headers: Record<string, string> } }[];
 let routes: Record<string, Reply | Reply[]>;
 let active: number, peak: number;
-let env: { CONTACT?: string };
+const KEY = "test-key";
+let env: { CONTACT?: string; ACCESS_KEY: string };
 
-const get = (path: string, init?: RequestInit) => worker.fetch(
+const bare = (path: string, init?: RequestInit) => worker.fetch(
   new Request("https://proxy.test" + path, init) as Request<unknown, IncomingRequestCfProperties>, env);
+const get = (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
+  bare(path, { ...init, headers: { authorization: `Bearer ${KEY}`, ...init.headers } });
 const archives = (n: number) => JSON.stringify({ archives: Array.from({ length: n }, (_, i) =>
   `https://api.chess.com/pub/player/bob/games/${2020 + Math.floor(i / 12)}/${String(i % 12 + 1).padStart(2, "0")}`) });
 
 beforeEach(() => {
-  calls = []; routes = {}; env = {}; active = peak = 0;
+  calls = []; routes = {}; env = { ACCESS_KEY: KEY }; active = peak = 0;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     calls.push({ url, init: init as (typeof calls)[number]["init"] });
@@ -38,11 +41,49 @@ test("any or no user agent works, and ours is sent upstream", async () => {
     const sent = calls.at(-1)!.init.headers;
     assert.equal(sent["user-agent"], "Dude2CopyChess/1.0");
     assert.equal(sent.cookie, undefined);
+    assert.equal(sent.authorization, undefined);
   }
 });
 
+test("without the right key nothing is served and chess.com is not called", async () => {
+  routes["/pub/player/bob"] = () => new Response("{}");
+  routes["/pub/player/bob/games/archives"] = () => new Response(archives(1));
+  const wrong = [undefined, "", "Bearer", "Bearer ", "Bearer wrong", `Bearer ${KEY}x`, `Bearer ${KEY.slice(0, -1)}`, KEY, `Basic ${KEY}`];
+  for (const authorization of wrong) {
+    for (const path of ["/pub/player/bob", "/pgn/bob", "/other"]) {
+      for (const method of ["GET", "HEAD"]) {
+        const res = await bare(path, { method, headers: authorization === undefined ? {} : { authorization } });
+        assert.equal(res.status, 401, `${method} ${path} ${authorization}`);
+        assert.ok(!(await res.text()).includes(KEY));
+      }
+    }
+  }
+  assert.equal((await bare(`/pgn/bob?key=${KEY}`)).status, 401);
+  assert.equal(calls.length, 0);
+  assert.equal((await bare("/pub/player/bob", { headers: { authorization: `bearer ${KEY}` } })).status, 200);
+});
+
+test("if no key is set, everyone is refused", async () => {
+  for (const unset of ["", " \n", undefined as unknown as string]) {
+    env.ACCESS_KEY = unset;
+    for (const authorization of ["", "Bearer", "Bearer ", "Bearer undefined"]) {
+      assert.equal((await bare("/pub/player/bob", { headers: { authorization } })).status, 503);
+    }
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("help and browser preflight work without a key and do not show it", async () => {
+  const res = await bare("/");
+  assert.equal(res.status, 200);
+  assert.ok(!(await res.text()).includes(KEY));
+  const preflight = await bare("/pub/player/bob", { method: "OPTIONS" });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /authorization/);
+});
+
 test("the contact address is sent upstream and never shown to clients", async () => {
-  env = { CONTACT: "me@example.com" };
+  env.CONTACT = "me@example.com";
   routes["/pub/player/bob"] = () => new Response("{}");
   const res = await get("/pub/player/bob");
   assert.equal(calls[0]!.init.headers["user-agent"], "Dude2CopyChess/1.0 (contact: me@example.com)");

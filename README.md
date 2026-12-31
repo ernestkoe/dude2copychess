@@ -1,22 +1,26 @@
 # Dude2CopyChess
 
-A Cloudflare Worker that passes chess.com's public API through to any client. It has no user-agent filter. It is not affiliated with chess.com.
+A Cloudflare Worker that passes chess.com's public API through to any client that has your access key. It has no user-agent filter. It is not affiliated with chess.com.
 
 ## Use it
 
 Replace `YOUR-WORKER` with the address that Cloudflare gives you when you deploy.
 
+Each request must have your access key in a header: `Authorization: Bearer KEY`. A plain browser link cannot send a header, so it does not work. The examples read the key from the file that you make in [Set up](#set-up).
+
+    AUTH="Authorization: Bearer $(cat ~/.dude2copychess-key)"
+
 Download every game of a player as one PGN file:
 
-    curl -f -o games.pgn https://YOUR-WORKER/pgn/USERNAME
+    curl -f -H "$AUTH" -o games.pgn https://YOUR-WORKER/pgn/USERNAME
 
 Download a range of months:
 
-    curl -f -o games.pgn "https://YOUR-WORKER/pgn/USERNAME?from=2026-01&to=2026-12"
+    curl -f -H "$AUTH" -o games.pgn "https://YOUR-WORKER/pgn/USERNAME?from=2026-01&to=2026-12"
 
 ### Download only new games
 
-`sync/sync.ts` compares chess.com with the PGN files on your computer and downloads only the games you do not have. It needs Node 22.19 or later and no packages.
+`sync/sync.ts` compares chess.com with the PGN files on your computer and downloads only the games you do not have. It needs Node 22.19 or later and no packages. It reads the access key from `~/.dude2copychess-key`, or from `DUDE2COPYCHESS_KEY` if that is set.
 
     node sync/sync.ts --server https://YOUR-WORKER USERNAME OTHER-USERNAME
 
@@ -37,17 +41,33 @@ Any path under `/pub/` works as it does on `api.chess.com`. There are two change
 - New games can take up to 12 hours to show, because chess.com refreshes its API that often.
 - Finished months are cached for a day.
 
-## Test and deploy
+## Set up
 
 Use Node 22.19 or later.
 
-    npm install
-    npm run build
-    npm run deploy
-    npx wrangler secret put CONTACT
+1. Install the packages and run the checks.
 
-`npm run build` checks the types and runs the tests. Use it as the build command if you connect the repository to Cloudflare, so that a change that fails a check never goes live.
+        npm install
+        npm run build
 
-`CONTACT` is an email address. The Worker sends it to chess.com in the user agent, as chess.com asks. It is a secret, so it is not in this repository. A deploy keeps it, so set it only once.
+2. Make an access key. This keeps it in a file that only you can read, and does not show it.
 
-If you have more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` so the deploy goes to the right one.
+        (umask 077; openssl rand -hex 32 > ~/.dude2copychess-key)
+
+3. Give the key to Cloudflare. If Wrangler asks to create the Worker, answer yes.
+
+        npx wrangler secret put ACCESS_KEY < ~/.dude2copychess-key
+
+4. Deploy. The deploy fails if `ACCESS_KEY` is not set.
+
+        npm run deploy
+
+5. Give chess.com a way to reach you. `CONTACT` is an email address, and the Worker sends it to chess.com in the user agent, as chess.com asks.
+
+        npx wrangler secret put CONTACT
+
+Both are secrets, so they are not in this repository. A deploy keeps them, so set them only once. To change the key, do steps 2 and 3 again.
+
+If you connect the repository to Cloudflare, use `npm run build` as the build command, so that a change that fails a check never goes live.
+
+If you have more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` so that the commands use the right one.

@@ -1,4 +1,5 @@
-// Dude2CopyChess: an open, read-only proxy for chess.com's Published Data API.
+// Dude2CopyChess: a read-only proxy for chess.com's Published Data API.
+// Any client may use it, if it sends the access key.
 // Not affiliated with chess.com.
 
 const UPSTREAM = "https://api.chess.com";
@@ -20,13 +21,16 @@ interface AppEnv extends Env {
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, HEAD, OPTIONS",
-  "access-control-allow-headers": "*",
+  // "*" does not cover authorization, so it is named here.
+  "access-control-allow-headers": "authorization, *",
   "access-control-expose-headers": "etag, last-modified, retry-after, content-disposition",
 };
 
 const help = (origin: string): string => `Dude2CopyChess
-A read-only proxy for chess.com's public API. Any client may use it.
-Not affiliated with chess.com.
+A read-only proxy for chess.com's public API. Not affiliated with chess.com.
+
+Every request below needs the owner's access key in this header:
+  Authorization: Bearer {key}
 
 All games as one PGN file:
   ${origin}/pgn/{username}
@@ -99,6 +103,25 @@ async function callWithRetry(env: AppEnv, path: string): Promise<Response> {
     const wait = Number(res.headers.get("retry-after")) || 2 * (attempt + 1);
     await new Promise((r) => setTimeout(r, Math.min(wait, 10) * 1000));
   }
+}
+
+async function sha256(value: string): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+}
+
+// Returns the refusal, or null if the request carries the access key.
+async function refuse(request: Request, env: AppEnv): Promise<Response | null> {
+  const key = env.ACCESS_KEY?.trim();
+  if (!key) return json({ error: "The owner has not set the ACCESS_KEY secret yet." }, 503);
+  const sent = request.headers.get("authorization")?.match(/^Bearer +(\S+)$/i)?.[1] ?? "";
+  // Comparing hashes keeps the response time from telling how much of a guess is right.
+  const [a, b] = await Promise.all([sha256(sent), sha256(key)]);
+  if (a.every((byte, i) => byte === b[i])) return null;
+  return json(
+    { error: "This needs the access key, in the header: Authorization: Bearer {key}" },
+    401,
+    { "www-authenticate": "Bearer" },
+  );
 }
 
 async function passThrough(request: Request, env: AppEnv, url: URL): Promise<Response> {
@@ -227,6 +250,8 @@ export default {
       return text("Read-only: use GET.\n", 405, { allow: "GET, HEAD, OPTIONS" });
     }
     if (url.pathname === "/") return text(help(url.origin));
+    const refusal = await refuse(request, env);
+    if (refusal) return refusal;
     try {
       if (url.pathname.startsWith("/pub/")) return await passThrough(request, env, url);
       const bulk = url.pathname.match(/^\/pgn\/([A-Za-z0-9_-]+)\/?$/);
