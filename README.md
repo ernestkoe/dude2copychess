@@ -14,6 +14,20 @@ Download a range of months:
 
     curl -f -o games.pgn "https://YOUR-WORKER/pgn/USERNAME?from=2026-01&to=2026-12"
 
+### Download only new games
+
+`sync/sync.ts` compares chess.com with the PGN files on your computer and downloads only the games you do not have. It needs Node 22.19 or later and no packages.
+
+    node sync/sync.ts --server https://YOUR-WORKER USERNAME OTHER-USERNAME
+
+- Each account has its own folder: `games/USERNAME/`. To use another place than `games`, add `--dir`.
+- Each run that finds new games writes them to one new PGN file. The script never changes or deletes your PGN files.
+- Your files are the record. If you delete a file, its games are downloaded again.
+- If you already have PGN files from this Worker, put them in the account's folder before the first run. Their games are then not downloaded again. A game counts only if its `Link` tag is the one that the chess.com API gives.
+- If something fails, the script tells you which month, keeps the rest, and exits with an error. Run the same command again to get what is missing.
+
+### The chess.com API
+
 Any path under `/pub/` works as it does on `api.chess.com`. There are two changes: links in the archive list point to this Worker, and PGN is sent as plain text so that AI tools can read it.
 
 ## Limits
