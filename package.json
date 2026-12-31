@@ -8,7 +8,7 @@
   },
   "scripts": {
     "types": "wrangler types",
-    "typecheck": "wrangler types && tsc && tsc -p test",
+    "typecheck": "wrangler types && tsc && tsc -p test && tsc -p sync",
     "test": "node --test",
     "build": "npm run typecheck && npm test",
     "deploy": "wrangler deploy"
