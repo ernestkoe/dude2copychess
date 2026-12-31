@@ -1,0 +1,231 @@
+// Dude2CopyChess: an open, read-only proxy for chess.com's Published Data API.
+// Not affiliated with chess.com.
+
+const UPSTREAM = "https://api.chess.com";
+const APP = "Dude2CopyChess/1.0";
+// The Workers free plan allows 50 outgoing calls per request. Staying at 40
+// months leaves room for the archive list and for retries.
+const MAX_MONTHS = 40;
+const MAX_RETRIES = 2;
+// A Worker has 128 MB of memory, and a bulk file is held there until complete.
+const MAX_BYTES = 50 * 1024 * 1024;
+const DAY = 86400;
+const PGN_TYPE = "text/plain; charset=utf-8";
+
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, HEAD, OPTIONS",
+  "access-control-allow-headers": "*",
+  "access-control-expose-headers": "etag, last-modified, retry-after, content-disposition",
+};
+
+const help = (origin) => `Dude2CopyChess
+A read-only proxy for chess.com's public API. Any client may use it.
+Not affiliated with chess.com.
+
+All games as one PGN file:
+  ${origin}/pgn/{username}
+  ${origin}/pgn/{username}?from=2024-01&to=2024-12
+  At most ${MAX_MONTHS} months that contain games per request.
+
+The chess.com API, same paths as api.chess.com:
+  ${origin}/pub/player/{username}
+  ${origin}/pub/player/{username}/games/archives
+  ${origin}/pub/player/{username}/games/{YYYY}/{MM}
+  ${origin}/pub/player/{username}/games/{YYYY}/{MM}/pgn
+
+chess.com refreshes most data at most once every 12 hours, so new games can lag.
+API reference: https://www.chess.com/news/view/published-data-api
+`;
+
+function text(body, status = 200, headers = {}) {
+  return new Response(body, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8", ...CORS, ...headers },
+  });
+}
+
+function json(value, status = 200, headers = {}) {
+  return new Response(JSON.stringify(value, null, 2) + "\n", {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...CORS, ...headers },
+  });
+}
+
+// True for a month that ended over two days ago, so its games no longer change.
+// The two days cover chess.com's own refresh delay.
+function isFinishedMonth(path) {
+  const m = path.match(/\/games\/(\d{4})\/(\d{2})(\/pgn)?$/);
+  return m !== null && Date.now() > Date.UTC(Number(m[1]), Number(m[2]), 3);
+}
+
+// chess.com asks for contact details here, so it can reach the owner before it
+// blocks the app. The address is the CONTACT secret, to keep it out of the code.
+function userAgent(env) {
+  return env.CONTACT ? `${APP} (contact: ${env.CONTACT})` : APP;
+}
+
+function callUpstream(env, path, { method = "GET", headers = {} } = {}) {
+  return fetch(UPSTREAM + path, {
+    method,
+    headers: { ...headers, "user-agent": userAgent(env) },
+    // chess.com lets its answers be cached for only 5 seconds, and it blocks for
+    // about a minute after a burst of month requests. Keeping finished months for
+    // a day avoids most of that. Errors are never cached.
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: {
+        ...(isFinishedMonth(path.split("?")[0]) && { "200-299": DAY }),
+        "400-599": -1,
+      },
+    },
+  });
+}
+
+async function callWithRetry(env, path) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await callUpstream(env, path);
+    if (res.status !== 429 || attempt >= MAX_RETRIES) return res;
+    await res.body?.cancel();
+    const wait = Number(res.headers.get("retry-after")) || 2 * (attempt + 1);
+    await new Promise((r) => setTimeout(r, Math.min(wait, 10) * 1000));
+  }
+}
+
+async function passThrough(request, env, url) {
+  const forwarded = {};
+  for (const name of ["accept", "if-none-match", "if-modified-since"]) {
+    const value = request.headers.get(name);
+    if (value) forwarded[name] = value;
+  }
+  const res = await callUpstream(env, url.pathname + url.search, {
+    method: request.method,
+    headers: forwarded,
+  });
+
+  const headers = new Headers(CORS);
+  for (const name of [
+    "content-type", "content-disposition", "cache-control",
+    "etag", "last-modified", "retry-after",
+  ]) {
+    const value = res.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+
+  // Some AI tools treat chess.com's PGN type as binary and refuse to read it.
+  if (res.ok && url.pathname.endsWith("/pgn")) headers.set("content-type", PGN_TYPE);
+
+  // The archive list holds links to api.chess.com. Point them here, or a client
+  // that chess.com refuses would be refused at the next step.
+  if (res.status === 200 && request.method === "GET" && url.pathname.endsWith("/games/archives")) {
+    const body = (await res.text()).replaceAll(`${UPSTREAM}/pub/`, `${url.origin}/pub/`);
+    headers.delete("etag"); // the body differs from the one this tag names
+    return new Response(body, { status: 200, headers });
+  }
+  return new Response(res.body, { status: res.status, headers });
+}
+
+async function allGames(request, env, url, username) {
+  const user = username.toLowerCase();
+  const from = url.searchParams.get("from");
+  const to = url.searchParams.get("to");
+  for (const [name, value] of [["from", from], ["to", to]]) {
+    if (value !== null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+      return json({ error: `"${name}" must look like 2024-01.` }, 400);
+    }
+  }
+
+  const list = await callWithRetry(env, `/pub/player/${user}/games/archives`);
+  if (!list.ok) {
+    await list.body?.cancel();
+    const known = list.status === 404 || list.status === 429;
+    return json(
+      { error: `chess.com answered ${list.status} for player "${user}".` },
+      known ? list.status : 502,
+    );
+  }
+  const { archives } = await list.json();
+  const months = archives
+    .map((link) => link.match(/\/games\/(\d{4})\/(\d{2})$/))
+    .filter(Boolean)
+    .map((m) => `${m[1]}-${m[2]}`)
+    .filter((m) => (!from || m >= from) && (!to || m <= to))
+    .sort();
+
+  if (months.length === 0) return json({ error: "No games in that range." }, 404);
+  if (months.length > MAX_MONTHS) {
+    // Refuse rather than hand back a file that is silently short.
+    const parts = [];
+    for (let i = 0; i < months.length; i += MAX_MONTHS) {
+      const part = months.slice(i, i + MAX_MONTHS);
+      parts.push(`${url.origin}/pgn/${user}?from=${part[0]}&to=${part.at(-1)}`);
+    }
+    return json({
+      error: `${months.length} months of games is over the limit of ${MAX_MONTHS} per request. Fetch these links one at a time.`,
+      parts,
+    }, 400);
+  }
+
+  const headers = {
+    ...CORS,
+    "content-type": PGN_TYPE,
+    "content-disposition": `attachment; filename="${user}_${months[0]}_${months.at(-1)}.pgn"`,
+    "x-months": String(months.length),
+  };
+  if (request.method === "HEAD") return new Response(null, { headers });
+
+  // Fetch everything before answering, so a failure is a clear error and never a
+  // short file. One month at a time: chess.com limits parallel calls.
+  const newline = new TextEncoder().encode("\n\n");
+  const chunks = [];
+  let bytes = 0;
+  for (const month of months) {
+    const res = await callWithRetry(env, `/pub/player/${user}/games/${month.replace("-", "/")}/pgn`);
+    if (!res.ok) {
+      await res.body?.cancel();
+      if (res.status !== 429) {
+        return json({ error: `chess.com answered ${res.status} for ${month}.` }, 502);
+      }
+      return json(
+        { error: "chess.com is limiting requests. Try again in a minute; finished months already fetched are kept." },
+        429,
+        { "retry-after": "60" },
+      );
+    }
+    const chunk = new Uint8Array(await res.arrayBuffer());
+    bytes += chunk.byteLength;
+    if (bytes > MAX_BYTES) {
+      return json({ error: `Too much data for one file. Ask for fewer months; ${months[0]} to ${month} was too many.` }, 413);
+    }
+    chunks.push(chunk, newline);
+  }
+
+  const body = new ReadableStream({
+    pull(controller) {
+      const chunk = chunks.shift();
+      if (chunk) controller.enqueue(chunk);
+      else controller.close();
+    },
+  });
+  return new Response(body, { headers });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return text("Read-only: use GET.\n", 405, { allow: "GET, HEAD, OPTIONS" });
+    }
+    if (url.pathname === "/") return text(help(url.origin));
+    try {
+      if (url.pathname.startsWith("/pub/")) return await passThrough(request, env, url);
+      const bulk = url.pathname.match(/^\/pgn\/([A-Za-z0-9_-]+)\/?$/);
+      if (bulk) return await allGames(request, env, url, bulk[1]);
+    } catch (err) {
+      console.error(JSON.stringify({ message: "request failed", path: url.pathname, error: String(err) }));
+      return json({ error: "Could not reach chess.com." }, 502);
+    }
+    return text(`Not found.\n\n${help(url.origin)}`, 404);
+  },
+};
