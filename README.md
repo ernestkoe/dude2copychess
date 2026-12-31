@@ -28,10 +28,11 @@ Any path under `/pub/` works as it does on `api.chess.com`. There are two change
 Use Node 22.19 or later.
 
     npm install
-    npm run typecheck
-    npm test
+    npm run build
     npm run deploy
     npx wrangler secret put CONTACT
+
+`npm run build` checks the types and runs the tests. Use it as the build command if you connect the repository to Cloudflare, so that a change that fails a check never goes live.
 
 `CONTACT` is an email address. The Worker sends it to chess.com in the user agent, as chess.com asks. It is a secret, so it is not in this repository. A deploy keeps it, so set it only once.
 
