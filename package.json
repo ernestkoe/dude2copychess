@@ -17,5 +17,9 @@
     "@types/node": "^22.20.8",
     "typescript": "^7.1.2",
     "wrangler": "^4.177.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.6.7"
   }
 }

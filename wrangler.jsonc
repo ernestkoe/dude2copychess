@@ -6,5 +6,9 @@
   "preview_urls": false,
   // A deploy fails while this secret is missing, so the app never goes live open.
   "secrets": { "required": ["ACCESS_KEY"] },
+  // The collected games. A Durable Object needs no setup before the first deploy.
+  "durable_objects": { "bindings": [{ "name": "LIBRARY", "class_name": "Library" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Library"] }],
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true, "traces": { "enabled": true } }
 }

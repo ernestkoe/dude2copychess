@@ -1,6 +1,11 @@
 # Dude2CopyChess
 
-A Cloudflare Worker that passes chess.com's public API through to any client that has your access key. It has no user-agent filter. It is not affiliated with chess.com.
+A Cloudflare Worker that does two things with chess.com's public API:
+
+- It collects your games by itself, and lets AI agents find and read them over [MCP](https://modelcontextprotocol.io).
+- It passes the API through to any client that has your access key, with no user-agent filter.
+
+It runs on Cloudflare's free plan. It is not affiliated with chess.com.
 
 ## Use it
 
@@ -17,6 +22,25 @@ Download every game of a player as one PGN file:
 Download a range of months:
 
     curl -f -H "$AUTH" -o games.pgn "https://YOUR-WORKER/pgn/USERNAME?from=2026-01&to=2026-12"
+
+### Let AI agents read your games
+
+The MCP server is at `https://YOUR-WORKER/mcp`. Its tools only read:
+
+| Tool | What it does |
+| --- | --- |
+| `find_games` | Lists games by account, date, opponent, result, color, opening, time class or rating |
+| `get_games` | Gives the PGN of up to 10 games |
+| `summarize_games` | Counts wins, losses and draws, in total or by opening, opponent, month and more |
+| `collection_status` | Shows how many games are stored, and when chess.com was last checked |
+
+An agent that can send a header uses your access key. Claude's custom connectors sign in instead: see [Sign in with Cloudflare](#sign-in-with-cloudflare).
+
+The Worker looks for new games more often while you play:
+
+- It waits a sixth of the time since your last game, but at least 5 minutes and at most 6 hours. Each account has its own pace.
+- When an agent asks for games, the Worker looks for new ones first, unless it did so in the last minute.
+- If a check fails, the Worker keeps what it has, tries again later, and tells the agent that games may be missing.
 
 ### Download only new games
 
@@ -38,7 +62,7 @@ Any path under `/pub/` works as it does on `api.chess.com`. There are two change
 
 - One `/pgn/` request covers at most 40 months that contain games. For more, the error lists the links to fetch, one at a time.
 - chess.com blocks for about a minute after a burst of month requests. The Worker then answers 429. Wait a minute and try again.
-- New games can take up to 12 hours to show, because chess.com refreshes its API that often.
+- chess.com says that its data can be 12 hours old. Recent games usually show much sooner.
 - Finished months are cached for a day.
 
 ## Set up
@@ -66,11 +90,26 @@ Use Node 22.19 or later.
 
         npx wrangler secret put CONTACT
 
-Both are secrets, so they are not in this repository. A deploy keeps them, so set them only once. Cloudflare never shows a secret again, so keep a copy of the access key as described in [Look after the key](#look-after-the-key).
+6. Name the chess.com accounts to collect, with commas between them. The first collection starts within 5 minutes and can take half an hour.
+
+        npx wrangler secret put CHESS_USERS
+
+These are all secrets, so they are not in this repository. A deploy keeps them, so set them only once. Cloudflare never shows a secret again, so keep a copy of the access key as described in [Look after the key](#look-after-the-key).
 
 If you connect the repository to Cloudflare, use `npm run build` as the build command, so that a change that fails a check never goes live.
 
 If you have more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` so that the commands use the right one.
+
+### Sign in with Cloudflare
+
+Claude's custom connectors sign in with OAuth. Cloudflare Access can do that for you:
+
+1. In the Cloudflare dashboard, open **Zero Trust** and choose the free plan. Cloudflare asks for payment details, but the plan costs nothing.
+2. Add a self-hosted Access application for the address of your Worker with the path `mcp`. Allow only your own email address.
+3. In the application's advanced settings, turn on **Managed OAuth**, and allow the redirect address `https://claude.ai/api/mcp/auth_callback`.
+4. In Claude, add a custom connector with the address `https://YOUR-WORKER/mcp`.
+
+Access then guards `/mcp` in place of the key. The other paths still need the key.
 
 ## Look after the key
 

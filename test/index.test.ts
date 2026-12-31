@@ -7,17 +7,27 @@ let calls: { url: string; init: RequestInit & { headers: Record<string, string> 
 let routes: Record<string, Reply | Reply[]>;
 let active: number, peak: number;
 const KEY = "test-key";
-let env: { CONTACT?: string; ACCESS_KEY: string };
+let env: Parameters<typeof worker.fetch>[1];
+let context: ExecutionContext;
+let library: Request[];
 
 const bare = (path: string, init?: RequestInit) => worker.fetch(
-  new Request("https://proxy.test" + path, init) as Request<unknown, IncomingRequestCfProperties>, env);
+  new Request("https://proxy.test" + path, init) as Request<unknown, IncomingRequestCfProperties>, env, context);
 const get = (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
   bare(path, { ...init, headers: { authorization: `Bearer ${KEY}`, ...init.headers } });
 const archives = (n: number) => JSON.stringify({ archives: Array.from({ length: n }, (_, i) =>
   `https://api.chess.com/pub/player/bob/games/${2020 + Math.floor(i / 12)}/${String(i % 12 + 1).padStart(2, "0")}`) });
 
 beforeEach(() => {
-  calls = []; routes = {}; env = { ACCESS_KEY: KEY }; active = peak = 0;
+  calls = []; routes = {}; library = []; context = {} as ExecutionContext;
+  env = {
+    ACCESS_KEY: KEY,
+    LIBRARY: {
+      idFromName: (name: string) => name,
+      get: () => ({ fetch: async (...args: [string | Request, RequestInit?]) => { library.push(new Request(...args)); return new Response("library"); } }),
+    },
+  } as unknown as typeof env;
+  active = peak = 0;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     calls.push({ url, init: init as (typeof calls)[number]["init"] });
@@ -161,4 +171,26 @@ test("bad input", async () => {
   assert.equal((await get("/pgn/bob")).status, 404);
   assert.equal((await get("/other")).status, 404);
   assert.equal((await get("/pub/player/bob", { method: "POST" })).status, 405);
+});
+
+test("the MCP server needs the key or a Cloudflare Access sign-in", async () => {
+  const forged = { "cf-access-jwt-assertion": "x", "cf-access-authenticated-user-email": "me@example.com", cookie: "CF_Authorization=x" };
+  for (const method of ["GET", "POST", "DELETE", "HEAD"]) {
+    assert.equal((await bare("/mcp", { method, headers: forged })).status, 401);
+  }
+  assert.equal(library.length, 0);
+  assert.equal(await (await get("/mcp", { method: "POST" })).text(), "library");
+  context = { access: { aud: "app" } } as unknown as ExecutionContext;
+  assert.equal(await (await bare("/mcp", { method: "POST" })).text(), "library");
+  // A sign-in opens only the MCP server.
+  assert.equal((await bare("/pub/player/bob")).status, 401);
+  assert.equal(library.length, 2);
+});
+
+test("strangers cannot start a collection", async () => {
+  assert.equal((await bare("/collect", { method: "POST" })).status, 405);
+  assert.equal((await get("/collect")).status, 404);
+  assert.equal(library.length, 0);
+  await worker.scheduled({} as ScheduledController, env);
+  assert.equal(new URL(library[0]!.url).pathname, "/collect");
 });
