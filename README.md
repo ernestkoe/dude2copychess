@@ -1,0 +1,34 @@
+# Dude2CopyChess
+
+A Cloudflare Worker that passes chess.com's public API through to any client. It has no user-agent filter. It is not affiliated with chess.com.
+
+## Use it
+
+Replace `YOUR-WORKER` with the address that Cloudflare gives you when you deploy.
+
+Download every game of a player as one PGN file:
+
+    curl -f -o games.pgn https://YOUR-WORKER/pgn/USERNAME
+
+Download a range of months:
+
+    curl -f -o games.pgn "https://YOUR-WORKER/pgn/USERNAME?from=2026-01&to=2026-12"
+
+Any path under `/pub/` works as it does on `api.chess.com`. There are two changes: links in the archive list point to this Worker, and PGN is sent as plain text so that AI tools can read it.
+
+## Limits
+
+- One `/pgn/` request covers at most 40 months that contain games. For more, the error lists the links to fetch, one at a time.
+- chess.com blocks for about a minute after a burst of month requests. The Worker then answers 429. Wait a minute and try again.
+- New games can take up to 12 hours to show, because chess.com refreshes its API that often.
+- Finished months are cached for a day.
+
+## Test and deploy
+
+    npm test
+    npx wrangler deploy
+    npx wrangler secret put CONTACT
+
+`CONTACT` is an email address. The Worker sends it to chess.com in the user agent, as chess.com asks. It is a secret, so it is not in this repository. A deploy keeps it, so set it only once.
+
+If you have more than one Cloudflare account, set `CLOUDFLARE_ACCOUNT_ID` so the deploy goes to the right one.

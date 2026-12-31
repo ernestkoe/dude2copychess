@@ -1,0 +1,1 @@
+{ "name": "dude2copychess", "private": true, "type": "module", "scripts": { "test": "node --test" } }
