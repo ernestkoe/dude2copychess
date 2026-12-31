@@ -12,6 +12,11 @@ const MAX_BYTES = 50 * 1024 * 1024;
 const DAY = 86400;
 const PGN_TYPE = "text/plain; charset=utf-8";
 
+// CONTACT is optional, so it is declared here and not in wrangler.jsonc.
+interface AppEnv extends Env {
+  CONTACT?: string;
+}
+
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, HEAD, OPTIONS",
@@ -19,7 +24,7 @@ const CORS = {
   "access-control-expose-headers": "etag, last-modified, retry-after, content-disposition",
 };
 
-const help = (origin) => `Dude2CopyChess
+const help = (origin: string): string => `Dude2CopyChess
 A read-only proxy for chess.com's public API. Any client may use it.
 Not affiliated with chess.com.
 
@@ -38,14 +43,14 @@ chess.com refreshes most data at most once every 12 hours, so new games can lag.
 API reference: https://www.chess.com/news/view/published-data-api
 `;
 
-function text(body, status = 200, headers = {}) {
+function text(body: string, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(body, {
     status,
     headers: { "content-type": "text/plain; charset=utf-8", ...CORS, ...headers },
   });
 }
 
-function json(value, status = 200, headers = {}) {
+function json(value: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(value, null, 2) + "\n", {
     status,
     headers: { "content-type": "application/json; charset=utf-8", ...CORS, ...headers },
@@ -54,18 +59,22 @@ function json(value, status = 200, headers = {}) {
 
 // True for a month that ended over two days ago, so its games no longer change.
 // The two days cover chess.com's own refresh delay.
-function isFinishedMonth(path) {
+function isFinishedMonth(path: string): boolean {
   const m = path.match(/\/games\/(\d{4})\/(\d{2})(\/pgn)?$/);
   return m !== null && Date.now() > Date.UTC(Number(m[1]), Number(m[2]), 3);
 }
 
 // chess.com asks for contact details here, so it can reach the owner before it
 // blocks the app. The address is the CONTACT secret, to keep it out of the code.
-function userAgent(env) {
+function userAgent(env: AppEnv): string {
   return env.CONTACT ? `${APP} (contact: ${env.CONTACT})` : APP;
 }
 
-function callUpstream(env, path, { method = "GET", headers = {} } = {}) {
+function callUpstream(
+  env: AppEnv,
+  path: string,
+  { method = "GET", headers = {} }: { method?: string; headers?: Record<string, string> } = {},
+): Promise<Response> {
   return fetch(UPSTREAM + path, {
     method,
     headers: { ...headers, "user-agent": userAgent(env) },
@@ -75,14 +84,14 @@ function callUpstream(env, path, { method = "GET", headers = {} } = {}) {
     cf: {
       cacheEverything: true,
       cacheTtlByStatus: {
-        ...(isFinishedMonth(path.split("?")[0]) && { "200-299": DAY }),
+        ...(isFinishedMonth(path.split("?")[0]!) && { "200-299": DAY }),
         "400-599": -1,
       },
     },
   });
 }
 
-async function callWithRetry(env, path) {
+async function callWithRetry(env: AppEnv, path: string): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     const res = await callUpstream(env, path);
     if (res.status !== 429 || attempt >= MAX_RETRIES) return res;
@@ -92,8 +101,8 @@ async function callWithRetry(env, path) {
   }
 }
 
-async function passThrough(request, env, url) {
-  const forwarded = {};
+async function passThrough(request: Request, env: AppEnv, url: URL): Promise<Response> {
+  const forwarded: Record<string, string> = {};
   for (const name of ["accept", "if-none-match", "if-modified-since"]) {
     const value = request.headers.get(name);
     if (value) forwarded[name] = value;
@@ -125,11 +134,11 @@ async function passThrough(request, env, url) {
   return new Response(res.body, { status: res.status, headers });
 }
 
-async function allGames(request, env, url, username) {
+async function allGames(request: Request, env: AppEnv, url: URL, username: string): Promise<Response> {
   const user = username.toLowerCase();
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
-  for (const [name, value] of [["from", from], ["to", to]]) {
+  for (const [name, value] of [["from", from], ["to", to]] as const) {
     if (value !== null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
       return json({ error: `"${name}" must look like 2024-01.` }, 400);
     }
@@ -144,10 +153,10 @@ async function allGames(request, env, url, username) {
       known ? list.status : 502,
     );
   }
-  const { archives } = await list.json();
+  const { archives } = await list.json<{ archives: string[] }>();
   const months = archives
     .map((link) => link.match(/\/games\/(\d{4})\/(\d{2})$/))
-    .filter(Boolean)
+    .filter((m) => m !== null)
     .map((m) => `${m[1]}-${m[2]}`)
     .filter((m) => (!from || m >= from) && (!to || m <= to))
     .sort();
@@ -155,7 +164,7 @@ async function allGames(request, env, url, username) {
   if (months.length === 0) return json({ error: "No games in that range." }, 404);
   if (months.length > MAX_MONTHS) {
     // Refuse rather than hand back a file that is silently short.
-    const parts = [];
+    const parts: string[] = [];
     for (let i = 0; i < months.length; i += MAX_MONTHS) {
       const part = months.slice(i, i + MAX_MONTHS);
       parts.push(`${url.origin}/pgn/${user}?from=${part[0]}&to=${part.at(-1)}`);
@@ -177,7 +186,7 @@ async function allGames(request, env, url, username) {
   // Fetch everything before answering, so a failure is a clear error and never a
   // short file. One month at a time: chess.com limits parallel calls.
   const newline = new TextEncoder().encode("\n\n");
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   let bytes = 0;
   for (const month of months) {
     const res = await callWithRetry(env, `/pub/player/${user}/games/${month.replace("-", "/")}/pgn`);
@@ -211,7 +220,7 @@ async function allGames(request, env, url, username) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -221,11 +230,11 @@ export default {
     try {
       if (url.pathname.startsWith("/pub/")) return await passThrough(request, env, url);
       const bulk = url.pathname.match(/^\/pgn\/([A-Za-z0-9_-]+)\/?$/);
-      if (bulk) return await allGames(request, env, url, bulk[1]);
+      if (bulk) return await allGames(request, env, url, bulk[1]!);
     } catch (err) {
       console.error(JSON.stringify({ message: "request failed", path: url.pathname, error: String(err) }));
       return json({ error: "Could not reach chess.com." }, 502);
     }
     return text(`Not found.\n\n${help(url.origin)}`, 404);
   },
-};
+} satisfies ExportedHandler<AppEnv>;
