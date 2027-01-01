@@ -279,17 +279,17 @@ const deeper = (): string => `<section class="section stack g14" id="deeper"><h2
 const STYLE = `
 body{margin:0;background:#F2F2F1;color:${INK};font:16px/1.5 'Libre Franklin',Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums lining-nums;overflow-wrap:anywhere}
 a{color:${INK};text-underline-offset:3px}a:hover{color:${RED}}
-h1,h2,h3,p{margin:0}b{font-weight:700}
+h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:600}b{font-weight:700}
 h1,h2,h3,.masthead,.story,.serif,.now,.headline{font-family:Newsreader,Georgia,serif}
 button,input{font:inherit}button,summary{cursor:pointer}
 button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid ${INK};outline-offset:3px}
 [hidden]{display:none!important}
 .page{max-width:1200px;margin:0 auto;padding:24px clamp(16px,4vw,40px) 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
-.masthead{text-align:center;font-weight:800;font-size:clamp(32px,10vw,112px);line-height:1;letter-spacing:-.035em;padding-bottom:14px}
+.masthead{text-align:center;font-weight:600;font-size:clamp(28px,5.2vw,60px);line-height:1.1;letter-spacing:-.015em;padding-bottom:12px}
 .dateline{border-top:1px solid ${INK};border-bottom:4px double ${INK};padding:8px 0;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 24px;font-size:14px}
 .who{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:center;justify-content:space-between;padding:18px 0;border-bottom:1px solid ${INK}}
 .name{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}
-h1{font-size:38px;line-height:1.05;letter-spacing:-.015em}
+h1{font-size:28px;line-height:1.1;letter-spacing:-.01em}
 .cols{display:grid;grid-template-columns:minmax(0,1fr);gap:36px 0}.cols>*{min-width:0}
 @media (min-width:860px){
 .lead{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}.cost{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
@@ -301,11 +301,11 @@ h1{font-size:38px;line-height:1.05;letter-spacing:-.015em}
 .stack{display:flex;flex-direction:column}.g5{gap:5px}.g6{gap:6px}.g8{gap:8px}.g10{gap:10px}.g14{gap:14px}.g16{gap:16px}.g20{gap:20px}.g22{gap:22px}.g26{gap:26px}
 .row{display:flex;justify-content:space-between;gap:12px}.base{align-items:baseline}.wide-gap{gap:16px}.row>*{min-width:0}.nowrap{white-space:nowrap}.row>.nowrap{flex:none}
 .ruled{border-top:1px solid ${INK};padding-top:12px}
-.big{font-weight:700;font-size:clamp(42px,6.2vw,78px);line-height:.98;letter-spacing:-.03em;text-wrap:balance}
-.h34{font-weight:700;font-size:34px;line-height:1.05;letter-spacing:-.015em}
-.h38{font-weight:700;font-size:38px;line-height:1.03;letter-spacing:-.02em;text-wrap:balance}
-.h26{font-size:26px;line-height:1.1}.h24{font-size:24px;line-height:1.1}.h21{font-size:21px;line-height:1.2}
-.story{font-size:22px;line-height:1.4;max-width:30em}.s20{font-size:20px;line-height:1.45}.s19{font-size:19px;line-height:1.45}
+.big{font-size:clamp(30px,4.2vw,50px);line-height:1.08;letter-spacing:-.015em;text-wrap:balance}
+.h34{font-size:26px;line-height:1.15;letter-spacing:-.01em}
+.h38{font-size:29px;line-height:1.12;letter-spacing:-.01em;text-wrap:balance}
+.h26{font-size:22px;line-height:1.2}.h24{font-size:21px;line-height:1.2}.h21{font-size:19px;line-height:1.25}
+.story{font-size:20px;line-height:1.4;max-width:30em}.s20{font-size:19px;line-height:1.45}.s19{font-size:19px;line-height:1.45}
 .try{border-top:1px solid ${INK};padding-top:16px}
 .small{font-size:14px;color:#4A4A4A}.semi{font-weight:600}.red{color:${RED}}.blue{color:${BLUE}}.s14{font-size:14px}
 .track{display:flex;height:18px;border:1px solid ${INK};background:#FFFFFF}
@@ -369,7 +369,7 @@ all("[data-copy]").forEach((b) => b.addEventListener("click", () => {
 }));
 `;
 
-const FONTS = "https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;0,6..72,800;1,6..72,400&amp;display=swap";
+const FONTS = "https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400&amp;display=swap";
 
 const document_ = (title: string, body: string): string => `<!doctype html>
 <html lang="en">
