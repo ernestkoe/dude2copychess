@@ -10,6 +10,10 @@ export function migrateEditions(sql: Sql): void {
       accounts TEXT NOT NULL, draft TEXT NOT NULL, body TEXT NOT NULL, saved_at INTEGER NOT NULL,
       PRIMARY KEY (player, no)
     );
+    CREATE TABLE IF NOT EXISTS shares (
+      token TEXT PRIMARY KEY, player TEXT NOT NULL, no INTEGER NOT NULL, created_at INTEGER NOT NULL,
+      UNIQUE (player, no)
+    );
   `);
 }
 
@@ -65,6 +69,31 @@ export function playerOf(sql: Sql, accounts: string[]): string | null {
 export function read(sql: Sql, player: string, no: number): Record<string, unknown> | null {
   const row = sql.exec("SELECT body FROM editions WHERE player = ? AND no = ?", player, no).toArray()[0];
   return row ? JSON.parse(row.body) : null;
+}
+
+// The edition that was saved last, whoever it is about.
+export function latestEdition(sql: Sql): { player: string; no: number } | null {
+  const row = sql.exec("SELECT player, no FROM editions ORDER BY saved_at DESC, rowid DESC LIMIT 1").toArray()[0];
+  return row ? { player: row.player, no: row.no } : null;
+}
+
+// A share link is a secret token that opens one edition. Switching it off deletes it.
+export function shareOf(sql: Sql, player: string, no: number): string | null {
+  return sql.exec("SELECT token FROM shares WHERE player = ? AND no = ?", player, no).toArray()[0]?.token ?? null;
+}
+
+export function sharedBy(sql: Sql, token: string): { player: string; no: number } | null {
+  const row = sql.exec("SELECT player, no FROM shares WHERE token = ?", token).toArray()[0];
+  return row ? { player: row.player, no: row.no } : null;
+}
+
+// An edition that has a link keeps it.
+export function share(sql: Sql, player: string, no: number, token: string): void {
+  sql.exec("INSERT OR IGNORE INTO shares (token, player, no, created_at) VALUES (?, ?, ?, ?)", token, player, no, Math.round(Date.now() / 1000));
+}
+
+export function unshare(sql: Sql, player: string, no: number): void {
+  sql.exec("DELETE FROM shares WHERE player = ? AND no = ?", player, no);
 }
 
 // A call that is repeated, for example after a timeout, does not make a second edition.

@@ -209,3 +209,128 @@ test("strangers cannot start a collection", async () => {
   await worker.scheduled({} as ScheduledController, env);
   assert.equal(new URL(library[0]!.url).pathname, "/collect");
 });
+
+const forged = { "cf-access-jwt-assertion": "x", "cf-access-authenticated-user-email": "me@example.com", cookie: "CF_Authorization=x" };
+const signIn = () => { context = { access: { aud: "app" } } as unknown as ExecutionContext; };
+const TOKEN = "Ab3_-".repeat(6) + "xy";
+const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const OWNER_PATHS = ["/paper", "/paper/", "/paper/Bob/1", "/paper/Bob/1/", "/paper/Bob/1/share", "/paper/Bob/1/unshare", "/paper/%zz/1", "/paper/other"];
+
+// What every answer of the web pages must have.
+function assertPageHeaders(res: Response, what: string): string {
+  const h = (name: string) => res.headers.get(name);
+  assert.equal(h("content-type"), "text/html; charset=utf-8", what);
+  assert.equal(h("cache-control"), "private, no-store", what);
+  assert.equal(h("x-robots-tag"), "noindex, nofollow, noarchive", what);
+  assert.equal(h("referrer-policy"), "same-origin", what);
+  assert.equal(h("x-content-type-options"), "nosniff", what);
+  assert.ok(![...res.headers.keys()].some((name) => name.startsWith("access-control-")), what);
+  const nonce = h("content-security-policy")!.match(/script-src 'nonce-([^']+)'/)![1]!;
+  assert.equal(h("content-security-policy"), `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, what);
+  return nonce;
+}
+
+test("without a Cloudflare Access sign-in no owner page opens, whatever is sent", async () => {
+  const tries: Record<string, string>[] = [{}, forged, { authorization: `Bearer ${KEY}`, origin: "https://proxy.test" }];
+  for (const headers of tries) {
+    for (const path of OWNER_PATHS) {
+      for (const method of METHODS) {
+        const res = await bare(path, { method, headers });
+        assert.equal(res.status, 403, `${method} ${path}`);
+        assertPageHeaders(res, path);
+        assert.equal((await res.text()) === "", method === "HEAD");
+      }
+    }
+  }
+  assert.equal(library.length, 0);
+});
+
+test("the owner reads the pages, and writes only with the right method and origin", async () => {
+  signIn();
+  for (const path of ["/paper", "/paper/", "/paper/Bob/1", "/paper/Bob/1/"]) {
+    for (const method of ["GET", "HEAD"]) assert.equal(await (await bare(path, { method })).text(), "library");
+    for (const method of ["POST", "PUT", "DELETE", "OPTIONS"]) {
+      const res = await bare(path, { method, headers: { origin: "https://proxy.test" } });
+      assert.deepEqual([res.status, res.headers.get("allow")], [405, "GET, HEAD"], `${method} ${path}`);
+      assertPageHeaders(res, path);
+    }
+  }
+  library = [];
+  for (const path of ["/paper/Bob/1/share", "/paper/Bob/1/unshare/"]) {
+    for (const method of ["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]) {
+      const res = await bare(path, { method, headers: { origin: "https://proxy.test" } });
+      assert.deepEqual([res.status, res.headers.get("allow")], [405, "POST"], `${method} ${path}`);
+    }
+    for (const origin of [undefined, "null", "https://evil.test", "http://proxy.test", "https://proxy.test.evil.test"]) {
+      const res = await bare(path, { method: "POST", headers: origin === undefined ? {} : { origin } });
+      assert.equal(res.status, 403, `${path} ${origin}`);
+      assertPageHeaders(res, path);
+    }
+  }
+  assert.equal(library.length, 0);
+  assert.equal(await (await bare("/paper/Bob/1/share", { method: "POST", headers: { origin: "https://proxy.test" } })).text(), "library");
+  for (const path of ["/paper/%zz/1", "/paper/Bob/0", "/paper/Bob/x", "/paper/Bob", "/paper/Bob/1/other"]) {
+    const res = await bare(path);
+    assert.equal(res.status, 404, path);
+    assertPageHeaders(res, path);
+  }
+  assert.equal(library.length, 1);
+});
+
+test("a share link needs no sign-in, and only a whole token reaches the library", async () => {
+  for (const signedIn of [false, true]) {
+    if (signedIn) signIn();
+    library = [];
+    const bad = ["/s/", "/s/short", `/s/${TOKEN}x`, `/s/${TOKEN.slice(1)}`, `/s/${TOKEN}/`, `/s/${TOKEN}/share`, `/s/${TOKEN.slice(3)}%2F`, `/s/${TOKEN.slice(1)}.`];
+    const bodies = new Set<string>();
+    for (const path of bad) {
+      const res = await bare(path, { headers: forged });
+      assert.equal(res.status, 404, path);
+      assertPageHeaders(res, path);
+      bodies.add(await res.text());
+    }
+    assert.equal(bodies.size, 1);
+    for (const path of [`/s/${TOKEN}`, "/s/short"]) {
+      for (const method of METHODS.filter((m) => m !== "GET" && m !== "HEAD")) {
+        const res = await bare(path, { method, headers: { origin: "https://proxy.test" } });
+        assert.deepEqual([res.status, res.headers.get("allow")], [405, "GET, HEAD"], `${method} ${path}`);
+        assertPageHeaders(res, path);
+      }
+    }
+    assert.equal(library.length, 0);
+    for (const method of ["GET", "HEAD"]) assert.equal((await bare(`/s/${TOKEN}`, { method })).status, 200);
+    assert.equal(library.length, 2);
+  }
+});
+
+test("other spellings of the paths open nothing", async () => {
+  // The URL resolves these to /paper or /mcp, which need a sign-in or the key.
+  for (const [path, status] of [["/s/%2e%2e/paper", 403], ["/s/../paper", 403], ["//paper", 401], ["/PAPER", 401], [`/s/${TOKEN}/../../mcp`, 401], [`/s/${TOKEN}/../../paper/Bob/1`, 403]] as const) {
+    assert.equal((await bare(path)).status, status, path);
+  }
+  assert.equal(library.length, 0);
+});
+
+test("the home page sends a signed-in owner to the paper", async () => {
+  assert.match(await (await bare("/", { headers: forged })).text(), /^Dude2CopyChess/);
+  signIn();
+  for (const method of ["GET", "HEAD"]) {
+    const res = await bare("/", { method });
+    assert.deepEqual([res.status, res.headers.get("location")], [302, "/paper"]);
+    assertPageHeaders(res, method);
+  }
+  assert.equal((await bare("/", { method: "POST" })).status, 405);
+});
+
+test("a failing library still answers with a page, and each answer has a new nonce", async () => {
+  env.LIBRARY.get = () => ({ fetch: async () => { throw new Error("down"); } }) as unknown as DurableObjectStub;
+  const log = console.error;
+  console.error = () => {};
+  try {
+    const first = await bare(`/s/${TOKEN}`), second = await bare(`/s/${TOKEN}`);
+    assert.equal(first.status, 500);
+    assert.notEqual(assertPageHeaders(first, "first"), assertPageHeaders(second, "second"));
+  } finally {
+    console.error = log;
+  }
+});

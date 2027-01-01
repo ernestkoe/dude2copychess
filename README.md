@@ -11,7 +11,7 @@ It runs on Cloudflare's free plan. It is not affiliated with chess.com.
 
 Replace `YOUR-WORKER` with the address that Cloudflare gives you when you deploy.
 
-Each request must have your access key in a header: `Authorization: Bearer KEY`. A plain browser link cannot send a header, so it does not work. The examples read the key from the file that you make in [Set up](#set-up).
+Each request for games must have your access key in a header: `Authorization: Bearer KEY`. A plain browser link cannot send a header, so it does not work. The pages with your editions work differently: see [Read your editions](#read-your-editions). The examples read the key from the file that you make in [Set up](#set-up).
 
     AUTH="Authorization: Bearer $(cat ~/.dude2copychess-key)"
 
@@ -55,6 +55,16 @@ The steps are a [skill](https://modelcontextprotocol.io/extensions/skills/overvi
 Many patterns in a few hundred games are luck. So a habit is found in one half of the games and tested on the other. The split uses only the game's id. [`src/habits.ts`](src/habits.ts) has the rules.
 
 `save_edition` is the only tool that writes. It adds an edition, and no tool can change or delete one.
+
+### Read your editions
+
+`https://YOUR-WORKER/paper` shows the edition that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each edition's own address. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
+
+### Share an edition
+
+On an edition's page, **Make a share link** gives a secret address, `https://YOUR-WORKER/s/TOKEN`. Anyone with the link can read that one edition without signing in, and nothing else.
+
+A shared edition shows your usernames, ratings and mistakes. The link works until you press **Switch the link off**. A new link then has a new address, and the old one stays dead. No MCP tool can make or show a link.
 
 ### Connect an agent
 
@@ -149,9 +159,20 @@ Claude's custom connectors sign in with OAuth. Cloudflare Access can do that for
 3. In the application's advanced settings, turn on **Managed OAuth**, and allow the redirect address `https://claude.ai/api/mcp/auth_callback`.
 4. In Claude, add a custom connector with the address `https://YOUR-WORKER/mcp`.
 
-Access then guards `/mcp` in place of the key. The other paths still need the key.
+Access then guards `/mcp` in place of the key. The key still guards the games.
 
 If you let Access guard the whole Worker, a scheduled job cannot sign in. Add an Access application for the path `analysis` with a **Bypass** policy for everyone. The Worker still refuses requests without the analysis key.
+
+### Protect the page
+
+`/paper` needs Cloudflare Access in front of it. Without Access, the Worker refuses everyone there.
+
+1. In **Zero Trust**, add a self-hosted Access application for the address of your Worker with the path `paper`. Allow only your own email address. If Access guards the whole Worker, this is already done.
+2. If Access guards the whole Worker, people with a share link cannot sign in. Add an Access application for the path `s` with a **Bypass** policy for everyone. Do this for shared links only.
+
+The Bypass is safe because the Worker checks the token itself. Under `/s/` it gives out only the edition that a token belongs to. Everything else stays behind the sign-in or the key.
+
+The chess pieces on the page are from Chess Merida by Armando Hernandez Marroquin. They are freeware, and not under the MIT license.
 
 ## Look after the key
 

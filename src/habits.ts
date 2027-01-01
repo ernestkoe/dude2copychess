@@ -62,7 +62,7 @@ function attackers(board: string[], square: number, white: boolean): number[] {
   return found;
 }
 
-interface Step { board: string[]; to: number; kind: string; captured: string | null; castled: boolean }
+interface Step { board: string[]; from: number; to: number; kind: string; captured: string | null; castled: boolean }
 
 // Returns null if the move does not fit the board, and the rest of the game is then left out.
 function play(board: string[], san: string, white: boolean): Step | null {
@@ -74,7 +74,7 @@ function play(board: string[], san: string, white: boolean): Step | null {
     next[row + 4] = next[row + (long ? 0 : 7)] = ".";
     next[row + (long ? 2 : 6)] = own("K");
     next[row + (long ? 3 : 5)] = own("R");
-    return { board: next, to: row + (long ? 2 : 6), kind: "K", captured: null, castled: true };
+    return { board: next, from: row + 4, to: row + (long ? 2 : 6), kind: "K", captured: null, castled: true };
   }
   const m = move.match(/^([NBRQK])?([a-h])?([1-8])?(x)?([a-h])([1-8])(?:=([NBRQ]))?$/);
   if (!m) return null;
@@ -98,7 +98,32 @@ function play(board: string[], san: string, white: boolean): Step | null {
   if (from === undefined || board[from] !== own(kind)) return null;
   next[to] = own(m[7] ?? kind);
   next[from] = ".";
-  return { board: next, to, kind, captured: m[4] ? (board[to] === "." ? "P" : board[to]!.toUpperCase()) : null, castled: false };
+  return { board: next, from, to, kind, captured: m[4] ? (board[to] === "." ? "P" : board[to]!.toUpperCase()) : null, castled: false };
+}
+
+// The two squares of a move in a position, counted from a8. Null if the move does not fit it.
+export function moveSquares(fen: string, san: string): { from: number; to: number } | null {
+  const [rows = "", side] = fen.split(" ");
+  const board = [...rows.replace(/[1-8]/g, (n) => ".".repeat(Number(n))).replaceAll("/", "")];
+  if (board.length !== 64) return null;
+  const white = side !== "b", step = play(board, san, white);
+  if (!step) return null;
+  // play() trusts the moves of a real game, so the rest is checked here.
+  const { from, to, kind } = step, target = board[to]!, empty = (a: number, b: number) => board.slice(a + 1, b).every((p) => p === ".");
+  if (step.castled) {
+    const rook = to > from ? from + 3 : from - 4;
+    if (board[from] !== (white ? "K" : "k") || board[rook] !== (white ? "R" : "r") || !empty(Math.min(from, rook), Math.max(from, rook))) return null;
+    return { from, to };
+  }
+  if (target !== "." && isWhite(target) === white) return null;
+  const aside = Math.abs((from & 7) - (to & 7)), takes = san.includes("x");
+  if (takes !== (target !== "." || (kind === "P" && aside > 0))) return null;
+  if (kind === "P") {
+    if (aside !== (takes ? 1 : 0)) return null;
+    if (takes && target === "." && board[(from & ~7) + (to & 7)] !== (white ? "p" : "P")) return null; // en passant
+    if (Math.abs(from - to) === 16 && (from >> 3 !== (white ? 6 : 1) || board[(from + to) / 2] !== ".")) return null;
+  }
+  return { from, to };
 }
 
 // The most that this side can lose on one square: a piece that is not defended, or is attacked by something cheaper.

@@ -9,22 +9,25 @@ import { migrateEditions } from "./editions.ts";
 import { mcpServer } from "./mcp.ts";
 import { Runner } from "./runner.ts";
 import { type AppEnv } from "./upstream.ts";
+import { routeOf, serve } from "./web.ts";
 
 export class Library implements DurableObject {
+  private readonly sql: Sql;
   private readonly collector: Collector;
   private readonly analysis: Analysis;
   private readonly runner: Runner;
   private readonly mcp: ReturnType<typeof createMcpHandler>;
 
   constructor(state: DurableObjectState, env: AppEnv) {
-    const sql: Sql = state.storage.sql;
+    const sql: Sql = (this.sql = state.storage.sql);
     migrate(sql);
     migrateEditions(sql);
     const transaction = (work: () => void) => state.storage.transactionSync(work);
     this.collector = new Collector(sql, transaction, env);
     this.analysis = new Analysis(sql, transaction);
     this.runner = new Runner(sql, env);
-    this.mcp = createMcpHandler(() => mcpServer(sql, this.collector, this.runner), {
+    // The address that the agent used is where the editions' pages are too.
+    this.mcp = createMcpHandler(({ requestInfo }) => mcpServer(sql, this.collector, this.runner, new URL(requestInfo!.url).origin), {
       onerror: (err) => console.error(JSON.stringify({ message: "mcp error", error: String(err) })),
     });
   }
@@ -34,6 +37,8 @@ export class Library implements DurableObject {
     const { pathname } = new URL(request.url);
     if (pathname === "/mcp") return this.mcp.fetch(request);
     if (pathname === "/analysis") return this.analysis.fetch(request);
+    const route = routeOf(pathname);
+    if (route) return serve(this.sql, request, route);
     await this.collector.collectDue();
     await this.runner.startIfNeeded();
     return new Response("ok");
