@@ -26,14 +26,14 @@ const strength = z.number().nullable();
 
 export const draft = z.object({
   lead: z.object({
-    head: text(120).describe("The headline: one short sentence to the player"),
-    text: text(900),
-    advice: text(500).optional(),
+    head: text(120).describe("The headline: one short sentence that says what happens in the player's games, clear without the story below it"),
+    text: text(900).describe("The story in plain words: first what happens in the games, then the numbers, one idea per sentence"),
+    advice: text(500).optional().describe("One thing to do at the board"),
     cost: text(120).optional().describe('Such as "About 8 points per 100 games"'),
     confidence: text(500).describe("How sure this is, and whether older games show it"),
     parts: z.array(z.object({ title: text(80), you: record, opponents: record })).max(4).default([]).describe("Results to show side by side, such as games with a clear lead"),
     notes: z.array(text(600)).max(4).default([]).describe("Explanations found after the test"),
-    steps: z.array(text(600)).max(6).default([]).describe("How the number was worked out, step by step"),
+    steps: z.array(text(600)).max(6).default([]).describe("How the number was worked out, step by step, in words that need no statistics"),
     example: example.optional(),
   }),
   briefs: z.array(z.object({

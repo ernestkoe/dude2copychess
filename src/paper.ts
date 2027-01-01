@@ -65,7 +65,7 @@ function bar(label: unknown, r: unknown): string {
 
 const example = (ex: any): string => {
   const date = longDate(ex.ended_at);
-  return `<b>One game that counts${date && `: ${date}`}.</b> ${esc(ex.text)}${gameLink(ex.url)}`;
+  return `<b>One of your games${date && `: ${date}`}.</b> ${esc(ex.text)}${gameLink(ex.url)}`;
 };
 const advice = (text: unknown, cls: string): string => when(text, (t) => `<p class="${cls}"><b>Try this. </b><i>${t}</i></p>`);
 const numbered = (items: unknown[]): string => map(items, (text, i) => `<div class="step"><b>${i + 1}</b><span>${esc(text)}</span></div>`);
@@ -101,7 +101,7 @@ function board(fen: string, flip: boolean, label: string, arrows: string): strin
 // Scores are from the mover's side: "+1.25" is in pawns, "#5" mates, "#-3" is mated.
 function standing(value: unknown): { kind: "mate" | "mated" | "ahead" | "level" | "behind"; n: string } | null {
   const text = String(value ?? ""), mate = text.match(/^#(-?)(\d+)$/);
-  if (mate) return { kind: mate[1] ? "mated" : "mate", n: mate[2]! };
+  if (mate) return { kind: mate[1] ? "mated" : "mate", n: plural(Number(mate[2]), "move") };
   const pawns = Number(text);
   if (!text || !Number.isFinite(pawns)) return null;
   return { kind: Math.abs(pawns) < 0.5 ? "level" : pawns > 0 ? "ahead" : "behind", n: plural(Number(Math.abs(pawns).toFixed(1)), "pawn") };
@@ -111,21 +111,21 @@ function standing(value: unknown): { kind: "mate" | "mated" | "ahead" | "level" 
 function why(p: any, black: boolean): string {
   const before = standing(p.score_before), after = standing(p.score_after);
   const kept = before && {
-    mate: `It keeps a forced mate in ${before.n}.`, ahead: `It keeps a lead worth ${before.n}.`, level: "It keeps the game level.",
-    behind: `It leaves you only ${before.n} behind.`, mated: `Even this move does not stop a forced mate in ${before.n}.`,
+    mate: `You can still force checkmate in ${before.n}.`, ahead: `You stay ${before.n} ahead.`, level: "The game stays even.",
+    behind: `You are still ${before.n} behind.`, mated: `Even this move does not stop checkmate in ${before.n}.`,
   }[before.kind];
   const reply = String(p.played_line ?? "").split(/\s+/).filter((t) => t && !/^\d+\.+$/.test(t))[1];
   const no = parseInt(String(p.played), 10);
   const named = reply && `${Number.isNaN(no) ? "" : black ? `${no + 1}. ` : `${no}... `}${reply}`;
   let then = "";
-  if (reply?.endsWith("#")) then = "is mate";
+  if (reply?.endsWith("#")) then = "is checkmate";
   else if (after && reply) then = {
-    mate: `still leaves you a forced mate in ${after.n}`, ahead: `leaves you ${after.n} ahead`, level: "leaves the game level",
-    behind: `leaves you ${after.n} behind`, mated: `forces mate in ${after.n}`,
+    mate: `still lets you force checkmate in ${after.n}`, ahead: `leaves you ${after.n} ahead`, level: "makes the game even",
+    behind: `leaves you ${after.n} behind`, mated: `forces checkmate in ${after.n}`,
   }[after.kind];
   else if (after) then = {
-    mate: `you have a forced mate in ${after.n}`, ahead: `you are ${after.n} ahead`, level: "the game is level",
-    behind: `you are ${after.n} behind`, mated: `you face a forced mate in ${after.n}`,
+    mate: `you can still force checkmate in ${after.n}`, ahead: `you are ${after.n} ahead`, level: "the game is even",
+    behind: `you are ${after.n} behind`, mated: `your opponent can force checkmate in ${after.n}`,
   }[after.kind];
   const last = then && when(p.played, (played) => (named ? `After ${played}, the reply ${esc(named)} ${then}.` : `After ${played}, ${then}.`));
   return [kept, last].filter(Boolean).join(" ");
@@ -149,9 +149,9 @@ ${total > 1 ? '<button type="button" class="btn next js-only">Next position</but
 // --- The checks, openings and ratings
 
 const VERDICTS: Record<string, [title: string, intro: string]> = {
-  printed: ["Printed", "Good enough to tell you about."],
-  watching: ["Watching", "Seen in one half, or in older games, but not clearly in the half we kept aside. We will check these again in the next edition."],
-  "left out": ["Left out", "These looked real at first and were not."],
+  printed: ["In this edition", "We checked for these in the second half of your games, and they were there."],
+  watching: ["Watching", "These may be real, but our check could not confirm them. We will look again in the next edition."],
+  "left out": ["Ruled out", "These looked like habits at first. They were luck, or had another cause."],
 };
 
 const strength = (z: unknown): string => (typeof z !== "number" || !Number.isFinite(z) ? '<span class="no">–</span>'
@@ -162,7 +162,7 @@ function checkGroup(checks: any[], verdict: string): string {
   if (!rows.length) return "";
   const [title, intro] = VERDICTS[verdict]!;
   return `<div class="stack">
-<div class="check head"><h3 class="h24">${title}</h3><span>First half</span><span>Kept aside</span><span>Older games</span></div>
+<div class="check head"><h3 class="h24">${title}</h3><span>First half</span><span>Second half</span><span>Older games</span></div>
 <div class="small intro">${intro}</div>
 ${map(rows, (c) => `<div class="check line"><span class="semi">${esc(c.title)}</span>${strength(c.first_half)}${strength(c.kept_aside)}${strength(c.older_games)}<span class="small wide">${esc(c.note)}</span></div>`)}
 </div>`;
@@ -182,7 +182,7 @@ ${rows.length ? map(rows, (o) => `<div class="stack g6"><div class="row wide-gap
 <div class="scale"><div style="width:${score(o.record)}%;background:${o.record[0] >= 30 ? INK : "#9A9A9A"}"></div><i></i></div></div>`) : '<div class="small">No openings to list.</div>'}
 </div>`;
   })}
-<div class="small">Score per opening. The upright line marks 50%. Gray bars have fewer than 30 games, so read them as hints.</div></div>`;
+<div class="small">The percentage is your share of the points. The upright line marks half of the points. A gray bar means fewer than 30 games, which is too few to be sure.</div></div>`;
 }
 
 function ratings(all: any[], period: any): string {
@@ -332,7 +332,7 @@ export const messagePage = (title: string, text: string): string => document_(`$
   `<header><div class="masthead">${PAPER}</div><div class="dateline"></div></header>
 <main class="stack g14"><h1>${esc(title)}</h1><p class="serif story">${esc(text)}</p></main>`);
 
-const KICKERS: Record<string, string> = { weakness: "Also costs you points", "weaker sign": "A weaker sign", strength: "What you do well" };
+const KICKERS: Record<string, string> = { weakness: "This also costs you points", "weaker sign": "We are less sure of this one", strength: "What you do well" };
 
 export function paperPage({ edition: e, issues, share, nonce }: View): string {
   const lead = e.lead ?? {}, path = editionPath(String(e.player ?? ""), Number(e.no));
@@ -351,7 +351,7 @@ export function paperPage({ edition: e, issues, share, nonce }: View): string {
   const header = `<header class="stack">
 <div class="masthead">${PAPER}</div>
 <div class="dateline">${dateline}</div>
-<div class="who"><div class="name"><h1>${esc(e.player)}</h1>${games ? `<span>${count(games[1])} won, ${count(games[2])} drawn, ${count(games[3])} lost, score ${percent(games)}</span>` : ""}</div>
+<div class="who"><div class="name"><h1>${esc(e.player)}</h1>${games ? `<span>${count(games[1])} won, ${count(games[2])} drawn, ${count(games[3])} lost, ${percent(games)} of the points</span>` : ""}</div>
 ${issues ? `<div class="buttons">${latest > e.no ? `<a class="btn" href="${esc(editionPath(String(e.player), latest))}">Go to the latest edition</a>` : ""}${share ? '<a class="tap" href="#sharing">Share</a>' : ""}<a class="tap" href="#editions">All editions</a></div>` : ""}</div>
 </header>`;
 
@@ -367,13 +367,13 @@ ${positions.length ? `<div class="stack g26">${map(positions, (p, i) => position
 </section>`;
 
   const gap = parts.length || notes.length ? `<div class="stack g22">
-${parts.length ? `<h2 class="h34">Where the gap opens</h2>
+${parts.length ? `<h2 class="h34">You and your opponents</h2>
 ${map(parts, (p) => `<div class="stack g10 ruled">${when(p.title, (t) => `<h3 class="h21">${t}</h3>`)}${bar("You", p.you)}${bar("Opponents", p.opponents)}</div>`)}
-<div class="small legend"><span><i class="won"></i> Won</span><span><i class="drawn"></i> Drawn</span><span><i class="lost"></i> Lost</span><span>The percentage is the score</span></div>` : ""}
+<div class="small legend"><span><i class="won"></i> Won</span><span><i class="drawn"></i> Drawn</span><span><i class="lost"></i> Lost</span><span>The percentage is the share of the points won</span></div>` : ""}
 ${map(notes, (t) => `<p class="serif s19">${esc(t)}</p>`)}
 </div>` : "";
   const how = steps.length || lead.example ? `<div class="stack g14"><h2 class="h34">How we worked this out</h2>
-<div class="small">A win is 1 point, a draw is half. Clearly ahead means a lead of 3 pawns or more, as Stockfish sees it. Advice under “Try this” is our suggestion. It is not tested.</div>
+<div class="small">A win counts as 1 point and a draw as half a point. “Clearly ahead” means ahead by 3 pawns or more. Stockfish, a strong chess program, is the judge of that. What we say under “Try this” is advice. We have not tested it.</div>
 ${numbered(steps)}
 ${lead.example ? `<p class="ruled">${example(lead.example)}</p>` : ""}
 </div>` : "";
@@ -389,7 +389,7 @@ ${k.example ? `<p class="s14">${example(k.example)}</p>` : ""}
 </div>`);
 
   const checked = checks.length ? `<div class="stack g26"><div><h2 class="h34">Everything we checked</h2>
-<p class="small">Did it show up? Clear means luck alone would do that about 1 time in 20. Faint means it leans that way but could be luck.</p></div>
+<p class="small">We split your games into two halves. We looked for habits in the first half, then checked them in the second half, which we had kept aside. “Clear” means we saw it, and luck alone would show that only about 1 time in 20. “Faint” means we saw a little of it, and it could be luck. “No” means we did not see it.</p></div>
 ${checkGroup(checks, "printed")}${checkGroup(checks, "left out")}</div>` : "";
   const watched = checkGroup(checks, "watching");
   const made = watched || method.length ? `<div class="stack g26">${watched}
