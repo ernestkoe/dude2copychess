@@ -323,7 +323,7 @@ function likeForLike(habit: string, games: Played[]): number | null {
 }
 
 // Every kind of move and game, and pairs of kinds of moves. With this many, some look strong by luck.
-export function explore(games: Played[]): { scanned: number; weaknesses: ({ habit: string } & Finding)[]; strengths: ({ habit: string } & Finding)[] } {
+export function explore(games: Played[]): { scanned: number; weaknesses: ({ habit: string } & Finding)[]; strengths: ({ habit: string } & Finding)[]; names: string[] } {
   const rows = new Map<string, Map<string, number[]>>();
   for (const g of games) for (const { tags, mine, loss } of g.moves) {
     const add = (habit: string) => {
@@ -343,17 +343,19 @@ export function explore(games: Played[]): { scanned: number; weaknesses: ({ habi
   keep(LEADS, leadFinding(games));
   keep(TIMEOUTS, timeFinding(games));
   const strong = (sign: number, most: number) => found.filter((f) => f.z * sign >= 1.3).sort((a, b) => (b.z - a.z) * sign).slice(0, most);
-  return { scanned: found.length, weaknesses: strong(1, 30), strengths: strong(-1, 12) };
+  return { scanned: found.length, weaknesses: strong(1, 30), strengths: strong(-1, 12), names: [...new Set(found.flatMap((f) => f.habit.split(" & ")))].sort() };
 }
 
 export interface Guess { habit: string; expect: "weakness" | "strength" }
 
+const known = (habit: string, games: Played[]): boolean => habit === LEADS || habit === TIMEOUTS || isMove(habit, games) || games.some((g) => fits(habit, g.tags));
+
+// Names that fit no move and no game, so that all of them can be corrected at once.
+export const unknown = (habits: string[], games: Played[]): string[] => habits.filter((h) => !known(h, games));
+
 // The rule is fixed here, so that no agent can bend it after seeing the numbers.
 export function test(guess: Guess, games: Played[], older: Played[]) {
   const { habit, expect } = guess, sign = expect === "weakness" ? 1 : -1;
-  if (habit !== LEADS && habit !== TIMEOUTS && !isMove(habit, games) && !games.some((g) => fits(habit, g.tags))) {
-    throw new Error(`There is no habit "${habit}" in these games. Use the names from explore_habits.`);
-  }
   const kept = games.filter((g) => g.half === "kept_aside");
   const turn = (f: Finding | null) => f && { ...f, cost: f.cost * sign || 0, z: f.z * sign || 0 };
   const [first, aside, all, before] = [games.filter((g) => g.half === "first_half"), kept, games, older].map((list) => turn(finding(habit, list)));

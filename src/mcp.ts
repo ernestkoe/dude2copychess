@@ -8,7 +8,7 @@ import { KINDS, PHASES, SEVERITIES, waiting } from "./analysis.ts";
 import type { Collector } from "./collector.ts";
 import { draft, list, playerOf, read, save } from "./editions.ts";
 import type { Sql, Value } from "./games.ts";
-import { explore, leads, load, restarts, test } from "./habits.ts";
+import { explore, leads, load, restarts, test, unknown } from "./habits.ts";
 import type { Runner } from "./runner.ts";
 import { SKILL } from "./skill.ts";
 
@@ -365,7 +365,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner):
 
   server.registerTool("explore_habits", {
     title: "Look for habits",
-    description: "Scans hundreds of kinds of moves and games for habits that cost or gain points, in only one half of the games. The other half is kept aside for test_habits. Many results are luck, so never report them without a test. Use the habit names as they are in test_habits.",
+    description: "Scans hundreds of kinds of moves and games for habits that cost or gain points, in only one half of the games. The other half is kept aside for test_habits. Many results are luck, so never report them without a test. Use the habit names as they are in test_habits. \"names\" has every name, also of habits that don't stand out, without saying how strong they are. Two kinds of move can be joined, as in \"moves 1-10 & under 5 s\".",
     inputSchema: z.object(period),
     annotations: READ_ONLY,
   }, async ({ accounts: asked, ...dates }) => {
@@ -390,6 +390,8 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner):
     if (older_to && older_to >= dates.from) throw new Error("The older period must end before the first day of the edition.");
     const accounts = await accountsOf(asked), names = habits.map((h) => h.habit);
     const s = scope(accounts, dates), { games, cut } = load(sql, s, names);
+    const wrong = unknown(names, games);
+    if (wrong.length) throw new Error(`Nothing in these games fits ${wrong.map((h) => `"${h}"`).join(", ")}. Use the exact names from explore_habits, or leave out what did not happen in this period. Nothing was tested yet, so you can call this again.`);
     const older = older_from && older_to ? load(sql, scope(accounts, { from: older_from, to: older_to, time_class: dates.time_class }), names) : null;
     return answer({
       ...warnings(accounts), ...missing(s), ...cutNote(cut),

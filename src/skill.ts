@@ -17,11 +17,11 @@ The point is honesty: many patterns look real and are luck. So find habits in on
 1. **Look at the last edition.** Call \`read_editions\` without a number for the list, then with the newest number. Note what was printed and what was on the watch list. Test these again.
 2. **Choose the games.** Use one time class, normally rapid, and the period the person asks for. Without one, use the last six months. Call \`edition_numbers\`. Under 40 games, stop and say that there are too few. If \`games_not_analyzed_yet\` is there, say how many games are missing, or wait.
 3. **Explore the first half.** Call \`explore_habits\`. It sees only half of the games. Choose at most 7 habits that the player could do something about, and that are not the same thing twice. Look for what is special about this player.
-4. **Say your guesses before you test.** Tell the person the list, and whether each is a weakness or a strength. Add the habits from step 1. At most 12 in all.
+4. **Say your guesses before you test.** Tell the person the list, and whether each is a weakness or a strength. Add the habits from step 1. \`habit\` in the old edition's checks is the exact name. Where it is missing, find the name that fits the title in \`names\` from \`explore_habits\`. At most 12 in all.
 5. **Test once.** Call \`test_habits\` one time with the full list. Give an older period to compare with, if there are older games. Do not add habits after you have seen the answer, and do not test again with other dates.
 6. **Follow the verdicts.** \`printed\` held up. \`watching\` did not hold up clearly, but may be real. \`left out\` was luck, or has another explanation. If nothing is \`printed\`, the lead story says that nothing held up. Do not fill the space.
 7. **Read two or three of the example games** with \`get_analysis\`, so that you describe what really happened. Find positions for the reader with \`find_mistakes\`.
-8. **Write it** and call \`save_edition\` once. The tool adds the record, openings, ratings and positions itself.
+8. **Write it** and call \`save_edition\` once. Give each check its exact \`habit\` name. The tool adds the record, openings, ratings and positions itself.
 9. **Show it.** Give the person the edition in your reply, or as a page if they want one.
 
 ## Write it well
