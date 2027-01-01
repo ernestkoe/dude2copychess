@@ -245,6 +245,87 @@ test("the tools filter, page, count and read", async () => {
   assert.equal((await tool("collection_status")).accounts[0].games, 4);
 });
 
+const analysis = async (body?: unknown, query = "") => {
+  const res = await library.fetch(new Request("https://library/analysis" + query, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }));
+  return { status: res.status, body: await res.json() as any };
+};
+const mistake = (ply: number, extra: Record<string, unknown> = {}) => ({
+  ply, mine: true, severity: "blunder", phase: "opening", kind: "lost_material", piece: "knight",
+  played: "2... Nf6", best: "2... d5", played_line: "2... Nf6 3. e5", best_line: "2... d5 3. exd5",
+  score_before: "+0.10", score_after: "-3.00", win_drop: 24.1, clock: 100, spent: 3, fen: "fen", ...extra,
+});
+const result = (n: number, errors: unknown[] = [], extra: Record<string, unknown> = {}) => ({
+  account: "bob", id: `id-${n}`, engine: "Stockfish", nodes: 1000, average_loss: 40, opponent_average_loss: 60,
+  pgn: '[White "Rival"]\n\n1. e4 { [%clk 0:14:49.5] } { [%eval 0.3] } 1... c6 0-1', errors, ...extra,
+});
+
+test("games wait for analysis, newest first, until a result or a problem is stored", async () => {
+  months["2026/12"] = [
+    game(1, NOW - 5 * HOUR), game(2, NOW - 4 * HOUR), game(3, NOW - 3 * HOUR),
+    game(4, NOW - 2 * HOUR, { rules: "chess960" }), game(5, NOW - HOUR, { pgn: undefined }),
+  ];
+  await collect();
+  const { body } = await analysis();
+  assert.equal(body.waiting, 3);
+  assert.deepEqual(body.games.map((g: { id: string }) => g.id), ["id-3", "id-2", "id-1"]);
+  assert.deepEqual(Object.keys(body.games[0]), ["account", "id", "color", "pgn"]);
+  assert.equal((await analysis(undefined, "?limit=1")).body.games.length, 1);
+
+  assert.equal((await analysis(result(3, [mistake(4)]))).status, 200);
+  assert.equal((await analysis({ account: "bob", id: "id-2", problem: "unreadable" })).status, 200);
+  assert.deepEqual((await analysis()).body.games.map((g: { id: string }) => g.id), ["id-1"]);
+  const [status] = (await tool("collection_status")).accounts;
+  assert.deepEqual([status.analyzed, status.waiting_for_analysis], [1, 1]);
+
+  const read = async (args: Record<string, unknown>) => (await rpc("tools/call", { name: "get_analysis", arguments: args })).result.content[0].text;
+  const text = await read({ ids: ["id-3", "id-2", "id-1", "nope"] });
+  assert.match(text, /1\. e4 \{ \[%eval 0\.3\] \} 1\.\.\. c6/);
+  assert.match(text, /id-2: could not be analyzed \(unreadable\)\n\n; id-1: not analyzed yet\n\n; Not found: nope/);
+  assert.match(await read({ ids: ["id-3"], clocks: true }), /%clk/);
+});
+
+test("a wrong result is refused and stores nothing, and a second result replaces the first", async () => {
+  await collect();
+  assert.equal((await analysis({ account: "bob", id: "id-1" })).status, 400);
+  assert.equal((await analysis(result(1, [mistake(2, { severity: "bad" })]))).status, 400);
+  assert.equal((await analysis(result(9))).status, 404);
+  assert.equal((await analysis()).body.waiting, 1);
+  await analysis(result(1, [mistake(2), mistake(4)]));
+  await analysis(result(1, [mistake(6)]));
+  assert.equal((await tool("find_mistakes")).total, 1);
+});
+
+test("mistakes can be found and counted", async () => {
+  months["2026/12"] = [
+    game(1, NOW - 5 * HOUR), game(2, NOW - 4 * HOUR), game(3, NOW - 3 * HOUR),
+    game(4, NOW - 2 * HOUR, { eco: "https://www.chess.com/openings/Queens-Gambit" }),
+  ];
+  await collect();
+  await analysis(result(1, [mistake(2), mistake(4, { severity: "mistake", win_drop: 12, phase: "endgame", clock: 10, spent: 90 }), mistake(5, { mine: false })]));
+  await analysis(result(2, [mistake(6, { severity: "inaccuracy", win_drop: 6 })], { average_loss: 20 }));
+  await analysis(result(4, [mistake(8, { kind: "missed_mate", win_drop: 50, clock: null, spent: null })]));
+
+  const plies = async (f: Record<string, unknown>) => (await tool("find_mistakes", f)).mistakes.map((m: { game: string; win_drop: number }) => `${m.game} ${m.win_drop}`);
+  assert.deepEqual(await plies({}), ["id-4 50", "id-1 24.1", "id-1 12"]);
+  assert.deepEqual(await plies({ min_severity: "inaccuracy", opening: "caro" }), ["id-2 6", "id-1 24.1", "id-1 12"]);
+  assert.deepEqual(await plies({ phase: "endgame" }), ["id-1 12"]);
+  assert.deepEqual(await plies({ kind: "missed_mate", piece: "knight" }), ["id-4 50"]);
+  assert.equal((await tool("find_mistakes", { by: "opponent" })).total, 1);
+  const page = await tool("find_mistakes", { limit: 1, worst_first: true });
+  assert.deepEqual([page.total, page.next_offset, page.games_not_analyzed_yet, page.mistakes[0].win_drop], [3, 1, 1, 50]);
+
+  const { total, groups } = await tool("summarize_mistakes", { group_by: "opening" });
+  assert.deepEqual([total.games, total.moves_marked, total.blunders, total.mistakes, total.per_game], [3, 3, 2, 1, 1]);
+  // The clean game still counts, or the rate per game would be too high.
+  assert.deepEqual(groups.map((g: any) => [g.group, g.games, g.moves_marked, g.average_loss]), [["Caro Kann Defense", 2, 2, 30], ["Queens Gambit", 1, 1, 40]]);
+  const by = async (group_by: string) => (await tool("summarize_mistakes", { group_by })).groups.map((g: any) => [g.group, g.games, g.moves_marked]);
+  assert.deepEqual(await by("phase"), [["opening", 2, 2], ["endgame", 1, 1]]);
+  assert.deepEqual(await by("time_left"), [["30 s to 2 min", 1, 1], ["under 30 s", 1, 1], ["unknown", 1, 1]]);
+  assert.deepEqual(await by("time_spent"), [["over 60 s", 1, 1], ["under 5 s", 1, 1], ["unknown", 1, 1]]);
+  assert.deepEqual(await by("move_number"), [[1, 1, 1], [2, 1, 1], [4, 1, 1]]);
+  assert.equal((await tool("summarize_mistakes", { opponent: "nobody" })).total.games, 0);
+});
+
 test("wrong input gives an error the agent can act on", async () => {
   assert.match(await tool("find_games", { account: "someone" }), /Accounts: bob/);
   assert.match(await tool("find_games", { from: "yesterday" }), /2026-12-31/);
@@ -255,6 +336,6 @@ test("wrong input gives an error the agent can act on", async () => {
 
 test("every tool is marked as read-only", async () => {
   const { result } = await rpc("tools/list", {});
-  assert.equal(result.tools.length, 4);
+  assert.equal(result.tools.length, 7);
   assert.ok(result.tools.every((t: { annotations: { readOnlyHint: boolean } }) => t.annotations.readOnlyHint));
 });

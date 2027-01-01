@@ -8,6 +8,7 @@ const DAY = 86400;
 export interface AppEnv extends Env {
   CONTACT?: string;
   CHESS_USERS?: string;
+  ANALYSIS_KEY?: string;
 }
 
 // True for a month that ended over two days ago, so its games no longer change.

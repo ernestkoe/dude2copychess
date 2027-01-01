@@ -32,7 +32,10 @@ The MCP server is at `https://YOUR-WORKER/mcp`. Its tools only read:
 | `find_games` | Lists games by account, date, opponent, result, color, opening, time class or rating |
 | `get_games` | Gives the PGN of up to 10 games |
 | `summarize_games` | Counts wins, losses and draws, in total or by opening, opponent, month and more |
-| `collection_status` | Shows how many games are stored, and when chess.com was last checked |
+| `get_analysis` | Gives up to 5 games with Stockfish's scores, marks and better lines |
+| `find_mistakes` | Lists the moves that Stockfish marked, with the better line |
+| `summarize_mistakes` | Counts those moves by phase, kind, opening, time left and more |
+| `collection_status` | Shows how many games are stored and analyzed, and when chess.com was last checked |
 
 An agent that can send a header uses your access key. Claude's custom connectors sign in instead: see [Sign in with Cloudflare](#sign-in-with-cloudflare).
 
@@ -41,6 +44,17 @@ The Worker looks for new games more often while you play:
 - It waits a sixth of the time since your last game, but at least 5 minutes and at most 6 hours. Each account has its own pace.
 - When an agent asks for games, the Worker looks for new ones first, unless it did so in the last minute.
 - If a check fails, the Worker keeps what it has, tries again later, and tells the agent that games may be missing.
+
+### Add Stockfish analysis
+
+Stockfish needs more computing time than a Worker has, so it runs somewhere else, such as in a scheduled job. The Worker hands out the games and keeps the results:
+
+- `GET /analysis?limit=20` gives the newest games that have no analysis yet, as `games`, and how many there are, as `waiting`.
+- `POST /analysis` stores the result of one game as JSON. [`src/analysis.ts`](src/analysis.ts) has the exact form. If a game cannot be analyzed, send its `account`, its `id` and a `problem`, and it is not handed out again.
+
+This path has its own key, so that the job cannot use the rest of the Worker. Make a key and set it as the secret `ANALYSIS_KEY`. Without that secret, the path is closed.
+
+Without analysis, everything else works as before.
 
 ### Download only new games
 
@@ -110,6 +124,8 @@ Claude's custom connectors sign in with OAuth. Cloudflare Access can do that for
 4. In Claude, add a custom connector with the address `https://YOUR-WORKER/mcp`.
 
 Access then guards `/mcp` in place of the key. The other paths still need the key.
+
+If you let Access guard the whole Worker, a scheduled job cannot sign in. Add an Access application for the path `analysis` with a **Bypass** policy for everyone. The Worker still refuses requests without the analysis key.
 
 ## Look after the key
 

@@ -1,0 +1,100 @@
+// Hands out games that have no Stockfish analysis yet, and stores the results. The
+// engine needs far more CPU time than a Worker has, so it runs somewhere else.
+
+import { z } from "zod";
+import type { Sql } from "./games.ts";
+
+export const SEVERITIES = ["inaccuracy", "mistake", "blunder"] as const;
+export const PHASES = ["opening", "middlegame", "endgame"] as const;
+export const KINDS = ["missed_mate", "allowed_mate", "lost_material", "missed_material", "other"] as const;
+
+export function migrateAnalysis(sql: Sql): void {
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS analyses (
+      account TEXT NOT NULL, id TEXT NOT NULL, analyzed_at INTEGER NOT NULL,
+      engine TEXT, nodes INTEGER, average_loss REAL, opponent_average_loss REAL,
+      pgn TEXT, problem TEXT,
+      PRIMARY KEY (account, id)
+    );
+    CREATE TABLE IF NOT EXISTS mistakes (
+      account TEXT NOT NULL, id TEXT NOT NULL, ply INTEGER NOT NULL, mine INTEGER NOT NULL,
+      severity TEXT NOT NULL, phase TEXT NOT NULL, kind TEXT NOT NULL, piece TEXT NOT NULL,
+      played TEXT NOT NULL, best TEXT NOT NULL, played_line TEXT NOT NULL, best_line TEXT NOT NULL,
+      score_before TEXT NOT NULL, score_after TEXT NOT NULL, win_drop REAL NOT NULL,
+      clock INTEGER, spent INTEGER, fen TEXT NOT NULL,
+      PRIMARY KEY (account, id, ply)
+    );
+  `);
+}
+
+const text = z.string().max(500);
+const mistake = z.object({
+  ply: z.number().int().min(1), mine: z.boolean(),
+  severity: z.enum(SEVERITIES), phase: z.enum(PHASES), kind: z.enum(KINDS), piece: text,
+  played: text, best: text, played_line: text, best_line: text,
+  score_before: text, score_after: text, win_drop: z.number(),
+  clock: z.number().int().nullable(), spent: z.number().int().nullable(), fen: text,
+});
+const key = { account: z.string(), id: z.string() };
+const result = z.union([
+  z.object({ ...key, problem: text.min(1) }),
+  z.object({
+    ...key, engine: text, nodes: z.number().int(), pgn: z.string().min(1).max(200_000),
+    average_loss: z.number().nullable(), opponent_average_loss: z.number().nullable(),
+    errors: z.array(mistake).max(1000),
+  }),
+]);
+
+// Other rules, such as Chess960 and bughouse, are left out.
+const WAITING = `FROM games g WHERE rules = 'chess' AND moves > 0
+  AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.account = g.account AND a.id = g.id)`;
+
+export function waiting(sql: Sql, account?: string): number {
+  return account === undefined ? sql.exec(`SELECT count(*) AS n ${WAITING}`).toArray()[0]!.n
+    : sql.exec(`SELECT count(*) AS n ${WAITING} AND account = ?`, account).toArray()[0]!.n;
+}
+
+export class Analysis {
+  private readonly sql: Sql;
+  private readonly transaction: (work: () => void) => void;
+
+  constructor(sql: Sql, transaction: (work: () => void) => void) {
+    this.sql = sql;
+    this.transaction = transaction;
+    migrateAnalysis(sql);
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.method === "GET") {
+      const asked = Number(new URL(request.url).searchParams.get("limit") ?? 20);
+      const limit = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), 50) : 20;
+      // The newest games come first, so the backlog never holds up a game just played.
+      const games = this.sql.exec(
+        `SELECT account, id, color, pgn FROM games
+         WHERE (account, id) IN (SELECT account, id ${WAITING} ORDER BY ended_at DESC LIMIT ?) ORDER BY ended_at DESC`, limit,
+      ).toArray();
+      return Response.json({ waiting: waiting(this.sql), games });
+    }
+    if (request.method !== "POST") return Response.json({ error: "Use GET or POST." }, { status: 405, headers: { allow: "GET, POST" } });
+
+    const parsed = result.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return Response.json({ error: z.prettifyError(parsed.error) }, { status: 400 });
+    const r = parsed.data;
+    if (this.sql.exec("SELECT 1 FROM games WHERE account = ? AND id = ?", r.account, r.id).toArray().length === 0) {
+      return Response.json({ error: "There is no such game." }, { status: 404 });
+    }
+    // A second result for a game replaces the first one.
+    this.transaction(() => {
+      this.sql.exec("DELETE FROM mistakes WHERE account = ? AND id = ?", r.account, r.id);
+      const { errors, ...row } = "errors" in r ? r : { ...r, errors: [] };
+      this.insert("analyses", { ...row, analyzed_at: Math.round(Date.now() / 1000) });
+      for (const error of errors) this.insert("mistakes", { account: r.account, id: r.id, ...error, mine: error.mine ? 1 : 0 });
+    });
+    return Response.json({ saved: true });
+  }
+
+  private insert(table: string, row: Record<string, string | number | null>): void {
+    const names = Object.keys(row);
+    this.sql.exec(`INSERT OR REPLACE INTO ${table} (${names}) VALUES (${names.map(() => "?")})`, ...Object.values(row));
+  }
+}

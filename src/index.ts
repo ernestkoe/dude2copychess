@@ -74,16 +74,16 @@ async function sha256(value: string): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
 }
 
-// Returns the refusal, or null if the request carries the access key.
-async function refuse(request: Request, env: AppEnv): Promise<Response | null> {
-  const key = env.ACCESS_KEY?.trim();
-  if (!key) return json({ error: "The owner has not set the ACCESS_KEY secret yet." }, 503);
+// Returns the refusal, or null if the request carries the right key.
+async function refuse(request: Request, env: AppEnv, name: "ACCESS_KEY" | "ANALYSIS_KEY" = "ACCESS_KEY"): Promise<Response | null> {
+  const key = env[name]?.trim();
+  if (!key) return json({ error: `The owner has not set the ${name} secret yet.` }, 503);
   const sent = request.headers.get("authorization")?.match(/^Bearer +(\S+)$/i)?.[1] ?? "";
   // Comparing hashes keeps the response time from telling how much of a guess is right.
   const [a, b] = await Promise.all([sha256(sent), sha256(key)]);
   if (a.every((byte, i) => byte === b[i])) return null;
   return json(
-    { error: "This needs the access key, in the header: Authorization: Bearer {key}" },
+    { error: `This needs the ${name === "ACCESS_KEY" ? "access" : "analysis"} key, in the header: Authorization: Bearer {key}` },
     401,
     { "www-authenticate": "Bearer" },
   );
@@ -222,6 +222,8 @@ export default {
       const refusal = ctx.access ? null : await refuse(request, env);
       return refusal ?? library(env).fetch(request);
     }
+    // The analysis runner has a key of its own, which opens nothing else.
+    if (url.pathname === "/analysis") return (await refuse(request, env, "ANALYSIS_KEY")) ?? library(env).fetch(request);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text("Read-only: use GET.\n", 405, { allow: "GET, HEAD, OPTIONS" });
