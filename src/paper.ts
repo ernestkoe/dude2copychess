@@ -149,7 +149,7 @@ ${total > 1 ? '<button type="button" class="btn next js-only">Next position</but
 // --- The checks, openings and ratings
 
 const VERDICTS: Record<string, [title: string, intro: string]> = {
-  printed: ["In this edition", "We checked for these in the second half of your games, and they were there."],
+  printed: ["In this edition", "We saw these clearly in the games used to check."],
   watching: ["Watching", "These may be real, but our check could not confirm them. We will look again in the next edition."],
   "left out": ["Ruled out", "These looked like habits at first. They were luck, or had another cause."],
 };
@@ -162,7 +162,7 @@ function checkGroup(checks: any[], verdict: string): string {
   if (!rows.length) return "";
   const [title, intro] = VERDICTS[verdict]!;
   return `<div class="stack">
-<div class="check head"><h3 class="h24">${title}</h3><span>First half</span><span>Second half</span><span>Older games</span></div>
+<div class="check head"><h3 class="h24">${title}</h3><span>Games we searched</span><span>Games used to check</span><span>Older games</span></div>
 <div class="small intro">${intro}</div>
 ${map(rows, (c) => `<div class="check line"><span class="semi">${esc(c.title)}</span>${strength(c.first_half)}${strength(c.kept_aside)}${strength(c.older_games)}<span class="small wide">${esc(c.note)}</span></div>`)}
 </div>`;
@@ -263,7 +263,7 @@ details[open]{flex-basis:100%}details[open] summary{display:none}
 .btn::-webkit-details-marker{display:none}
 .dark{background:${INK};color:#FFFFFF}
 .tap{display:inline-flex;align-items:center;min-height:44px}
-.check{display:grid;grid-template-columns:minmax(0,1fr) 58px 62px 62px;gap:2px 8px}
+.check{display:grid;grid-template-columns:minmax(0,1fr) 64px 64px 64px;gap:2px 8px}
 .check.head{align-items:end;padding-bottom:8px}.head span{font-size:13px;line-height:1.25;color:#4A4A4A}
 .check.line{border-top:1px solid ${INK};padding:10px 0}.wide{grid-column:1/-1}.no{color:#5E5E5E}.intro{padding-bottom:10px}
 .toggle{display:flex;align-self:flex-start;border:1px solid ${INK}}
@@ -389,7 +389,7 @@ ${k.example ? `<p class="s14">${example(k.example)}</p>` : ""}
 </div>`);
 
   const checked = checks.length ? `<div class="stack g26"><div><h2 class="h34">Everything we checked</h2>
-<p class="small">We split your games into two halves. We looked for habits in the first half, then checked them in the second half, which we had kept aside. “Clear” means we saw it, and luck alone would show that only about 1 time in 20. “Faint” means we saw a little of it, and it could be luck. “No” means we did not see it.</p></div>
+<p class="small">We searched half of your games for habits. Then we used the other half to check if the habits were really there. “Clear” means we saw it, and luck alone would show that only about 1 time in 20. “Faint” means we saw a little of it, and it could be luck. “No” means we did not see it.</p></div>
 ${checkGroup(checks, "printed")}${checkGroup(checks, "left out")}</div>` : "";
   const watched = checkGroup(checks, "watching");
   const made = watched || method.length ? `<div class="stack g26">${watched}

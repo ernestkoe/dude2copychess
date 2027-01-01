@@ -33,7 +33,7 @@ The reader plays chess for fun. They know nothing about statistics or chess engi
 - Put one idea in a sentence. Use at most two numbers in a sentence, and say what each one counts.
 - The headline says what the player does, or what happens to them, in everyday words. If it needs the story below to make sense, write it again. Use no wordplay and no image, such as "slips", "the gap opens" or "the price of haste".
 - Say "you won 30 of 50 games" or "you got 64% of the points", not "you scored 64%".
-- Explain a chess or engine term the first time. "Clearly ahead" is "ahead by 3 pawns or more". Never print \`z\`, "pattern", "sample", "like for like" or "hold up" in the edition. Say "we checked this in your other games, and it was there too".
+- Explain a chess or engine term the first time. "Clearly ahead" is "ahead by 3 pawns or more". Never print \`z\`, "pattern", "sample", "like for like", "kept aside" or "hold up" in the edition. Call the two halves "the games we searched" and "the games used to check". Say "we checked this in your other games, and it was there too".
 - Advice is one thing that the player can do at the board.
 - Before you save, read each sentence alone. If a friend who plays chess would ask "what does that mean?", write it again. This goes for the notes, steps, checks and method too.
 
