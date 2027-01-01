@@ -222,3 +222,15 @@ test("the message page", () => {
   assert.match(words(html), /Agentic Chess Kit Not found There is nothing here\./);
   assert.doesNotMatch(html, /<script|\/paper/);
 });
+
+test("the checklist shows each question with its mistakes, and only to the owner", () => {
+  const mistake = (played: string, letters: string[]) => ({ game: "g1", played, best: "9. Qd1", win_drop: 12.4, letters, text: "The <king> was open." });
+  const edition = { ...smallest(), games: [{ game: "g1", url: "https://www.chess.com/game/live/1", ended_at: "2025-03-31T23:30:00Z", color: "white", result: "loss", opponent: "rival", text: "Story." }],
+    checklist: { questions: [{ letter: "K", name: "King", ask: "Is my king safe?", counts: "secret rule" }, { letter: "T", name: "Time", ask: "Do I have time?", counts: "c" }], mistakes: [mistake("9. Qh5", ["K"]), mistake("10. Qe2", [])] } };
+  const html = page(edition), text = words(html);
+  inOrder(text, ["The games", "Your checklist", "You made 2 mistakes", "K. King", "1 of 2", "Is my king safe?", "Too few to say more", "Show this mistake", "You played 9. Qh5 . Better was 9. Qd1 .", "Cost 12", "Against rival, March 31.", "T. Time", "0 of 2", "None of them", "1 of 2", "10. Qe2"]);
+  assert.match(html, /The &lt;king&gt; was open/);
+  assert.doesNotMatch(text, /secret rule|undefined|NaN/);
+  assert.doesNotMatch(words(page(edition, { issues: null, share: null })), /Your checklist|Is my king safe/);
+  assert.doesNotMatch(words(page(smallest())), /Your checklist/);
+});
