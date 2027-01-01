@@ -73,6 +73,21 @@ test("without the right key nothing is served and chess.com is not called", asyn
   assert.equal((await bare("/pub/player/bob", { headers: { authorization: `bearer ${KEY}` } })).status, 200);
 });
 
+test("the analysis path has a key of its own, and each key opens only its part", async () => {
+  const send = (path: string, key: string, method = "GET") => bare(path, { method, headers: { authorization: `Bearer ${key}` } });
+  assert.equal((await send("/analysis", KEY)).status, 503);
+  env.ANALYSIS_KEY = "runner-key";
+  for (const method of ["GET", "POST", "OPTIONS", "DELETE"]) {
+    assert.equal((await send("/analysis", KEY, method)).status, 401);
+    assert.equal((await bare("/analysis", { method })).status, 401);
+  }
+  for (const path of ["/pub/player/bob", "/pgn/bob", "/mcp", "/analysis/", "/other"]) assert.equal((await send(path, "runner-key")).status, 401, path);
+  assert.equal(library.length, 0);
+  assert.equal((await send("/analysis", "runner-key")).status, 200);
+  assert.equal((await send("/analysis", "runner-key", "POST")).status, 200);
+  assert.deepEqual(library.map((r) => r.method), ["GET", "POST"]);
+});
+
 test("if no key is set, everyone is refused", async () => {
   for (const unset of ["", " \n", undefined as unknown as string]) {
     env.ACCESS_KEY = unset;

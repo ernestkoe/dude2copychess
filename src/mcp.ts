@@ -2,11 +2,14 @@
 
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { KINDS, PHASES, SEVERITIES, waiting } from "./analysis.ts";
 import type { Collector } from "./collector.ts";
 import type { Sql, Value } from "./games.ts";
 
 const INSTRUCTIONS = `Chess games that the owner played on chess.com, collected automatically.
 Start with summarize_games or find_games, then read chosen games with get_games.
+Stockfish analyzes each game some hours after it ends. To find habits worth fixing, start with
+summarize_mistakes, look at examples with find_mistakes, and read whole games with get_analysis.
 "win", "loss", "color" and "rating" are always from the side of the owner's account.
 All times are UTC. For a day in the owner's time zone, pass times with an offset.`;
 
@@ -75,6 +78,31 @@ const GROUPS = {
   opponent: "opponent", ending: "result || ' by ' || ending", month: "strftime('%Y-%m', ended_at, 'unixepoch')",
 };
 
+// What a marked move can be grouped by, next to what its game can be grouped by.
+const MOVE_GROUPS = {
+  phase: "phase", kind: "kind", severity: "severity", piece: "piece", move_number: "(ply + 1) / 2",
+  time_left: "CASE WHEN clock < 30 THEN 'under 30 s' WHEN clock < 120 THEN '30 s to 2 min' WHEN clock < 300 THEN '2 to 5 min' WHEN clock >= 300 THEN 'over 5 min' END",
+  time_spent: "CASE WHEN spent < 5 THEN 'under 5 s' WHEN spent < 15 THEN '5 to 15 s' WHEN spent < 60 THEN '15 to 60 s' WHEN spent >= 60 THEN 'over 60 s' END",
+};
+
+const mistakeFilters = {
+  min_severity: z.enum(SEVERITIES).default("mistake").describe("The chance to win fell by at least 5 (inaccuracy), 10 (mistake) or 15 (blunder) percentage points"),
+  by: z.enum(["owner", "opponent"]).default("owner").describe("Who made the move"),
+  phase: z.enum(PHASES).optional(),
+  kind: z.enum(KINDS).optional().describe("What the engine's lines show. lost_material: the move loses at least 2 points. missed_material: a better move won at least 2."),
+  piece: z.enum(["pawn", "knight", "bishop", "rook", "queen", "king"]).optional().describe("The piece that moved"),
+};
+type MistakeFilters = { [K in keyof typeof mistakeFilters]: z.infer<(typeof mistakeFilters)[K]> };
+
+function whereMistake(f: Omit<MistakeFilters, "phase" | "kind" | "piece"> & Partial<MistakeFilters>): { clause: string; values: Value[] } {
+  const severities = SEVERITIES.slice(SEVERITIES.indexOf(f.min_severity));
+  const exact = Object.entries({ phase: f.phase, kind: f.kind, piece: f.piece }).filter(([, value]) => value !== undefined) as [string, string][];
+  return {
+    clause: [`m.mine = ${f.by === "owner" ? 1 : 0}`, `m.severity IN (${severities.map(() => "?")})`, ...exact.map(([name]) => `m.${name} = ?`)].join(" AND "),
+    values: [...severities, ...exact.map(([, value]) => value)],
+  };
+}
+
 const answer = (value: unknown) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value) }] });
 
 export function mcpServer(sql: Sql, collector: Collector): McpServer {
@@ -102,6 +130,12 @@ export function mcpServer(sql: Sql, collector: Collector): McpServer {
       ];
     });
     return notes.length > 0 ? { warnings: notes } : {};
+  };
+
+  // A count over half-analyzed games misleads, so the answer says so.
+  const backlog = (accounts: string[]) => {
+    const games = accounts.reduce((sum, account) => sum + waiting(sql, account), 0);
+    return games > 0 ? { games_not_analyzed_yet: games } : {};
   };
 
   server.registerTool("find_games", {
@@ -172,9 +206,93 @@ export function mcpServer(sql: Sql, collector: Collector): McpServer {
     return answer({ ...warnings(accounts), total, ...(groups.length > limit && { more_groups: true }), groups: groups.slice(0, limit) });
   });
 
+  server.registerTool("get_analysis", {
+    title: "Read analyzed games",
+    description: `Returns up to 5 games as PGN with Stockfish's analysis, by the ids from find_games. [%eval] is the score after each move in pawns, where plus is good for White and #3 is mate in 3. Inaccuracies ($6), mistakes ($2) and blunders ($4) of both players have the better line in brackets.`,
+    inputSchema: z.object({
+      ids: z.array(z.string()).min(1).max(5),
+      clocks: z.boolean().default(false).describe("Keep the clock time after each move"),
+    }),
+    annotations: READ_ONLY,
+  }, async ({ ids, clocks }) => {
+    const rows = sql.exec(
+      `SELECT g.id, a.pgn, a.problem, a.analyzed_at FROM games g LEFT JOIN analyses a ON a.account = g.account AND a.id = g.id
+       WHERE g.id IN (${ids.map(() => "?")}) GROUP BY g.id`, ...ids,
+    ).toArray();
+    return answer(ids.map((id) => {
+      const row = rows.find((r) => r.id === id);
+      if (!row) return `; Not found: ${id}`;
+      if (!row.pgn) return `; ${id}: ${row.problem ? `could not be analyzed (${row.problem})` : "not analyzed yet"}`;
+      return (clocks ? row.pgn : row.pgn.replace(/\{ \[%clk [^}]*\} ?/g, "")).trim();
+    }).join("\n\n"));
+  });
+
+  server.registerTool("find_mistakes", {
+    title: "Find mistakes",
+    description: `Lists single moves that Stockfish marked, from the games that match, with the better line. Scores are in pawns from the side of the player who moved. win_drop is how many percentage points the chance to win fell. played_line shows how the move is punished. clock and spent are seconds.`,
+    inputSchema: z.object({
+      ...filters, ...mistakeFilters,
+      worst_first: z.boolean().default(false).describe("Biggest win_drop first. Otherwise the newest games come first."),
+      limit: z.number().int().min(1).max(50).default(20),
+      offset: z.number().int().min(0).default(0).describe("Use next_offset from the last answer to get the next page"),
+    }),
+    annotations: READ_ONLY,
+  }, async ({ min_severity, by, phase, kind, piece, worst_first, limit, offset, ...f }) => {
+    const accounts = await ready(f.account);
+    const games = where(f, accounts);
+    const m = whereMistake({ min_severity, by, phase, kind, piece });
+    const from = `FROM mistakes m JOIN (SELECT * FROM games ${games.clause}) g ON g.account = m.account AND g.id = m.id WHERE ${m.clause}`;
+    const values = [...games.values, ...m.values];
+    const total: number = sql.exec(`SELECT count(*) AS n ${from}`, ...values).toArray()[0]!.n;
+    const mistakes = sql.exec(
+      `SELECT g.id AS game, g.account, g.ended_at, g.color, g.opening, g.time_class, m.played, m.best, m.severity, m.phase, m.kind, m.piece,
+         m.score_before, m.score_after, m.win_drop, m.played_line, m.best_line, m.clock, m.spent, m.fen
+       ${from} ORDER BY ${worst_first ? "m.win_drop DESC," : ""} g.ended_at DESC, g.id, m.ply LIMIT ? OFFSET ?`, ...values, limit, offset,
+    ).toArray().map(({ ended_at, ...row }) => Object.fromEntries(
+      Object.entries({ ...row, ended_at: iso(ended_at) }).filter(([, value]) => value !== null)));
+    const next = offset + mistakes.length;
+    return answer({ total, ...(mistakes.length > 0 && next < total && { next_offset: next }), ...warnings(accounts), ...backlog(accounts), mistakes });
+  });
+
+  server.registerTool("summarize_mistakes", {
+    title: "Summarize mistakes",
+    description: `Counts the moves that Stockfish marked, in total or per group. Use this to find habits. When grouped by something about the game, such as opening, "games" counts all analyzed games in the group. When grouped by something about the move, such as phase or kind, it counts only the games with such a move. average_loss is in hundredths of a pawn per move, for all moves of the owner.`,
+    inputSchema: z.object({
+      ...filters, ...mistakeFilters,
+      group_by: z.enum([...Object.keys(GROUPS), ...Object.keys(MOVE_GROUPS)] as [keyof typeof GROUPS, ...(keyof typeof MOVE_GROUPS)[]]).optional(),
+      min_games: z.number().int().min(1).default(1).describe("Leave out groups with fewer games"),
+      limit: z.number().int().min(1).max(100).default(30),
+    }),
+    annotations: READ_ONLY,
+  }, async ({ min_severity, by, phase, kind, piece, group_by, min_games, limit, ...f }) => {
+    const accounts = await ready(f.account);
+    const games = where(f, accounts);
+    const m = whereMistake({ min_severity, by, phase, kind, piece });
+    const values = [...games.values, ...m.values];
+    const tables = `WITH g AS (SELECT * FROM games ${games.clause}),
+      done AS (SELECT g.*, a.average_loss FROM g JOIN analyses a ON a.account = g.account AND a.id = g.id WHERE a.problem IS NULL),
+      found AS (SELECT m.* FROM mistakes m JOIN g ON g.account = m.account AND g.id = m.id WHERE ${m.clause})`;
+    const sums = SEVERITIES.map((s) => `coalesce(sum(severity = '${s}'), 0) AS ${s === "inaccuracy" ? "inaccuracies" : `${s}s`}`).join(", ");
+    const perGame = `${tables}, counted AS (SELECT account, id, count(*) AS n, ${sums} FROM found GROUP BY account, id)
+      SELECT {group} count(*) AS games, round(avg(average_loss), 1) AS average_loss, coalesce(sum(n), 0) AS moves_marked,
+        round(1.0 * coalesce(sum(n), 0) / count(*), 2) AS per_game, coalesce(sum(blunders), 0) AS blunders,
+        coalesce(sum(mistakes), 0) AS mistakes, coalesce(sum(inaccuracies), 0) AS inaccuracies
+      FROM done LEFT JOIN counted USING (account, id)`;
+    const total = sql.exec(perGame.replace("{group}", ""), ...values).toArray()[0]!;
+    const notes = { ...warnings(accounts), ...backlog(accounts) };
+    if (!group_by) return answer({ ...notes, total });
+    const grouping = `GROUP BY 1 HAVING count(DISTINCT account || ' ' || id) >= ? ORDER BY ${group_by === "month" ? "1 DESC" : "moves_marked DESC, 1"} LIMIT ?`;
+    const query = group_by in MOVE_GROUPS
+      ? `${tables} SELECT coalesce(${MOVE_GROUPS[group_by as keyof typeof MOVE_GROUPS]}, 'unknown') AS "group",
+           count(DISTINCT account || ' ' || id) AS games, count(*) AS moves_marked, ${sums} FROM found ${grouping}`
+      : `${perGame.replace("{group}", `coalesce(${GROUPS[group_by as keyof typeof GROUPS]}, 'unknown') AS "group",`)} ${grouping}`;
+    const groups = sql.exec(query, ...values, min_games, limit + 1).toArray();
+    return answer({ ...notes, total, ...(groups.length > limit && { more_groups: true }), groups: groups.slice(0, limit) });
+  });
+
   server.registerTool("collection_status", {
     title: "Collection status",
-    description: "Shows the owner's accounts, how many games are stored, and when chess.com was last and will next be checked.",
+    description: "Shows the owner's accounts, how many games are stored and analyzed, and when chess.com was last and will next be checked.",
     inputSchema: z.object({}),
     annotations: READ_ONLY,
   }, async () => answer({
@@ -182,7 +300,8 @@ export function mcpServer(sql: Sql, collector: Collector): McpServer {
     accounts: collector.accounts.map((account) => {
       const { last_success, next_check, problem, failures } = collector.status(account);
       const { n, first, last } = sql.exec("SELECT count(*) AS n, min(ended_at) AS first, max(ended_at) AS last FROM games WHERE account = ?", account).toArray()[0]!;
-      return { account, games: n, first_game: iso(first), last_game: iso(last), last_check: iso(last_success), next_check: iso(next_check), ...(problem && { problem, failed_checks: failures }) };
+      const analyzed: number = sql.exec("SELECT count(*) AS n FROM analyses WHERE account = ? AND problem IS NULL", account).toArray()[0]!.n;
+      return { account, games: n, analyzed, waiting_for_analysis: waiting(sql, account), first_game: iso(first), last_game: iso(last), last_check: iso(last_success), next_check: iso(next_check), ...(problem && { problem, failed_checks: failures }) };
     }),
     ...(collector.accounts.length > 0 ? warnings(collector.accounts) : { warnings: ["The owner has not set CHESS_USERS, so no games are collected."] }),
   }));

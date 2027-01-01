@@ -3,18 +3,22 @@
 
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { migrate, type Sql } from "./games.ts";
+import { Analysis } from "./analysis.ts";
 import { Collector } from "./collector.ts";
 import { mcpServer } from "./mcp.ts";
 import { type AppEnv } from "./upstream.ts";
 
 export class Library implements DurableObject {
   private readonly collector: Collector;
+  private readonly analysis: Analysis;
   private readonly mcp: ReturnType<typeof createMcpHandler>;
 
   constructor(state: DurableObjectState, env: AppEnv) {
     const sql: Sql = state.storage.sql;
     migrate(sql);
-    this.collector = new Collector(sql, (work) => state.storage.transactionSync(work), env);
+    const transaction = (work: () => void) => state.storage.transactionSync(work);
+    this.collector = new Collector(sql, transaction, env);
+    this.analysis = new Analysis(sql, transaction);
     this.mcp = createMcpHandler(() => mcpServer(sql, this.collector), {
       onerror: (err) => console.error(JSON.stringify({ message: "mcp error", error: String(err) })),
     });
@@ -22,7 +26,9 @@ export class Library implements DurableObject {
 
   // Only the Worker can reach this, and it has checked the caller already.
   async fetch(request: Request): Promise<Response> {
-    if (new URL(request.url).pathname === "/mcp") return this.mcp.fetch(request);
+    const { pathname } = new URL(request.url);
+    if (pathname === "/mcp") return this.mcp.fetch(request);
+    if (pathname === "/analysis") return this.analysis.fetch(request);
     await this.collector.collectDue();
     return new Response("ok");
   }
