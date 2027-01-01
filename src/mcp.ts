@@ -5,10 +5,11 @@ import { z } from "zod";
 import { KINDS, PHASES, SEVERITIES, waiting } from "./analysis.ts";
 import type { Collector } from "./collector.ts";
 import type { Sql, Value } from "./games.ts";
+import type { Runner } from "./runner.ts";
 
 const INSTRUCTIONS = `Chess games that the owner played on chess.com, collected automatically.
 Start with summarize_games or find_games, then read chosen games with get_games.
-Stockfish analyzes each game some hours after it ends. To find habits worth fixing, start with
+Stockfish analyzes each game soon after it ends, and older games a few at a time. To find habits worth fixing, start with
 summarize_mistakes, look at examples with find_mistakes, and read whole games with get_analysis.
 "win", "loss", "color" and "rating" are always from the side of the owner's account.
 All times are UTC. For a day in the owner's time zone, pass times with an offset.`;
@@ -105,7 +106,7 @@ function whereMistake(f: Omit<MistakeFilters, "phase" | "kind" | "piece"> & Part
 
 const answer = (value: unknown) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value) }] });
 
-export function mcpServer(sql: Sql, collector: Collector): McpServer {
+export function mcpServer(sql: Sql, collector: Collector, runner: Runner): McpServer {
   const server = new McpServer({ name: "dude2copychess", version: "1.0.0" }, { instructions: INSTRUCTIONS });
 
   // Picks the accounts and looks for new games, so an agent sees a game that just ended.
@@ -135,7 +136,8 @@ export function mcpServer(sql: Sql, collector: Collector): McpServer {
   // A count over half-analyzed games misleads, so the answer says so.
   const backlog = (accounts: string[]) => {
     const games = accounts.reduce((sum, account) => sum + waiting(sql, account), 0);
-    return games > 0 ? { games_not_analyzed_yet: games } : {};
+    const { problem } = runner.status();
+    return games > 0 ? { games_not_analyzed_yet: games, ...(problem && { analysis_problem: `The analysis could not be started. ${problem}.` }) } : {};
   };
 
   server.registerTool("find_games", {
@@ -303,6 +305,8 @@ export function mcpServer(sql: Sql, collector: Collector): McpServer {
       const analyzed: number = sql.exec("SELECT count(*) AS n FROM analyses WHERE account = ? AND problem IS NULL", account).toArray()[0]!.n;
       return { account, games: n, analyzed, waiting_for_analysis: waiting(sql, account), first_game: iso(first), last_game: iso(last), last_check: iso(last_success), next_check: iso(next_check), ...(problem && { problem, failed_checks: failures }) };
     }),
+    last_analysis_started: iso(runner.status().started_at),
+    ...(runner.status().problem && { analysis_problem: runner.status().problem }),
     ...(collector.accounts.length > 0 ? warnings(collector.accounts) : { warnings: ["The owner has not set CHESS_USERS, so no games are collected."] }),
   }));
 

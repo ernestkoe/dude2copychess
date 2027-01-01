@@ -28,7 +28,7 @@ function game(n: number, end = NOW - HOUR, extra: Record<string, unknown> = {}) 
   };
 }
 
-function open(users = "Bob") {
+function open(users = "Bob", secrets: Record<string, string> = {}) {
   const storage = {
     sql: {
       exec: (query: string, ...values: (string | number | null)[]) => {
@@ -42,7 +42,7 @@ function open(users = "Bob") {
       try { work(); db.exec("COMMIT"); } catch (err) { db.exec("ROLLBACK"); throw err; }
     },
   };
-  return new Library({ storage } as unknown as DurableObjectState, { CHESS_USERS: users } as unknown as ConstructorParameters<typeof Library>[1]);
+  return new Library({ storage } as unknown as DurableObjectState, { CHESS_USERS: users, ...secrets } as unknown as ConstructorParameters<typeof Library>[1]);
 }
 
 const collect = () => library.fetch(new Request("https://library/collect", { method: "POST" }));
@@ -293,6 +293,41 @@ test("a wrong result is refused and stores nothing, and a second result replaces
   await analysis(result(1, [mistake(2), mistake(4)]));
   await analysis(result(1, [mistake(6)]));
   assert.equal((await tool("find_mistakes")).total, 1);
+});
+
+test("the analysis starts for a new game at once, for old ones every three hours, and never for nothing", async () => {
+  const starts: { minutes: string; auth: string | null }[] = [];
+  let status = 200;
+  const chess = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).startsWith("https://api.github.com/")) return chess(input, init);
+    assert.equal(String(input), "https://api.github.com/repos/me/runner/actions/workflows/analyze.yml/dispatches");
+    starts.push({ minutes: JSON.parse(String(init!.body)).inputs.minutes, auth: new Headers(init!.headers).get("authorization") });
+    return new Response(null, { status });
+  };
+  const ran = async (seconds: number) => { later(seconds); starts.length = 0; await collect(); return starts.map((s) => s.minutes); };
+
+  assert.deepEqual(await ran(0), []); // not set up
+  library = open("Bob", { RUNNER_REPO: "me/runner", RUNNER_TOKEN: " token\n" });
+  assert.deepEqual(await ran(0), ["5"]);
+  assert.equal(starts[0]!.auth, "Bearer token");
+  assert.deepEqual(await ran(600), []);
+  months["2026/12"]!.push(game(2, Date.now() / 1000));
+  assert.deepEqual(await ran(900), ["2"]);
+  assert.deepEqual(await ran(300), []);
+  assert.deepEqual(await ran(3 * HOUR), ["5"]);
+
+  status = 401;
+  assert.deepEqual(await ran(3 * HOUR), ["5"]);
+  assert.match((await tool("collection_status")).analysis_problem, /401.*expired/);
+  months["2026/12"]!.push(game(3, Date.now() / 1000));
+  assert.deepEqual(await ran(1500), []); // waits after a failure, also with a new game
+  status = 200;
+  assert.deepEqual(await ran(1.5 * HOUR), ["5"]);
+  assert.equal((await tool("collection_status")).analysis_problem, undefined);
+
+  for (const n of [1, 2, 3]) await analysis(result(n));
+  assert.deepEqual(await ran(24 * HOUR), []);
 });
 
 test("mistakes can be found and counted", async () => {

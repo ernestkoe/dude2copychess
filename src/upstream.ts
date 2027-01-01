@@ -9,6 +9,8 @@ export interface AppEnv extends Env {
   CONTACT?: string;
   CHESS_USERS?: string;
   ANALYSIS_KEY?: string;
+  RUNNER_REPO?: string;
+  RUNNER_TOKEN?: string;
 }
 
 // True for a month that ended over two days ago, so its games no longer change.
