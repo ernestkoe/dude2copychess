@@ -71,7 +71,7 @@ Your questions stay in your own Worker. None are in this repository. [`src/check
 
 ### Read your analyses
 
-`https://YOUR-WORKER/paper` shows the analysis that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each one's own address. An analysis also has a button that saves its puzzles as a PGN file for [Chessable](https://www.chessable.com). A puzzle is one of your mistakes where a single move was clearly best. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
+`https://YOUR-WORKER/paper` shows the analysis that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each one's own address. An analysis also has a button that saves its puzzles as a PGN file for [Chessable](https://www.chessable.com). A puzzle is one of your mistakes where a single move was clearly best. The analysis can also explain the idea behind it, and the file then has that after the answer. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
 
 ### Share an analysis
 

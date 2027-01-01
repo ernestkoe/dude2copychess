@@ -4,6 +4,7 @@
 import { latestEdition, list, read, share, shareOf, sharedBy, unshare } from "./editions.ts";
 import type { Sql } from "./games.ts";
 import { editionPath, messagePage, paperPage } from "./paper.ts";
+import type { Ideas } from "./ideas.ts";
 import { type Puzzle, puzzlesPgn } from "./puzzles.ts";
 
 // `open` paths need no sign-in.
@@ -106,7 +107,7 @@ export function serve(sql: Sql, request: Request, route: Route): Response {
   if (route.name === "puzzles") {
     const puzzles = Array.isArray(edition.puzzles) ? edition.puzzles as Puzzle[] : [];
     if (!puzzles.length) return notFound(request);
-    return respond(request, 200, () => puzzlesPgn(puzzles), { "content-type": "application/x-chess-pgn; charset=utf-8", "content-disposition": `attachment; filename="ack-puzzles-${no}.pgn"` });
+    return respond(request, 200, () => puzzlesPgn(puzzles, (edition.ideas ?? {}) as Ideas), { "content-type": "application/x-chess-pgn; charset=utf-8", "content-disposition": `attachment; filename="ack-puzzles-${no}.pgn"` });
   }
   const token = shareOf(sql, player, no);
   return respond(request, 200, (nonce) => paperPage({ edition, issues: list(sql), share: { url: token && `${origin}/s/${token}` }, nonce }));

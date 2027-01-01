@@ -10,6 +10,7 @@ import type { Collector } from "./collector.ts";
 import { draft, list, MOST_LISTED, playerOf, read, save } from "./editions.ts";
 import type { Sql, Value } from "./games.ts";
 import { explore, leads, load, restarts, test, unknown } from "./habits.ts";
+import { explain, ideasOf } from "./ideas.ts";
 import { editionPath } from "./paper.ts";
 import { puzzlesOf } from "./puzzles.ts";
 import type { Runner } from "./runner.ts";
@@ -373,7 +374,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
 
   server.registerTool("edition_numbers", {
     title: "Numbers for a game analysis",
-    description: "The results of the newest games, or of one period. Without dates, it takes the last 10 games and also lists them one by one, with the biggest lead and the least time left in seconds. If the player has a thinking checklist, it gives that too, with the mistakes to check against it. Gives the record, openings, rating by month, what happens after a clear lead (3 pawns or more) for the player and for the opponents, and games started soon after the last one. Records are [games, won, drawn, lost].",
+    description: "The results of the newest games, or of one period. Without dates, it takes the last 10 games and also lists them one by one, with the biggest lead and the least time left in seconds. If the player has a thinking checklist, it gives that too, with the mistakes to check against it. puzzles_to_explain has the puzzles from these games, and ideas has the ideas to explain them with. Gives the record, openings, rating by month, what happens after a clear lead (3 pawns or more) for the player and for the opponents, and games started soon after the last one. Records are [games, won, drawn, lost].",
     inputSchema: z.object({
       ...period, from: period.from.optional(), to: period.to.optional(),
       last: z.number().int().min(1).max(MOST_LISTED).optional().describe(`How many of the newest games. ${DEFAULT_GAMES} if there are no dates. For more than ${MOST_LISTED}, use dates.`),
@@ -388,7 +389,9 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     const listed = from ? null : oneByOne(s, games);
     const questions = listed && listed.length <= MOST_CHECKED ? questionsOf(sql, playerOf(sql, accounts)) : null;
     const checks = questions && { checklist: { questions, mistakes_to_check: toCheck(sql, accounts, listed!.map((g) => g.game)) } };
-    return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, s), ...(listed && { games: listed }), ...checks, analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
+    const puzzles = puzzlesOf(sql, s).map(({ id, url, line, san, before, score, ...p }) => ({ puzzle: id, ...p, answer: san }));
+    const explained = puzzles.length > 0 && { ideas: ideasOf(sql, playerOf(sql, accounts)), puzzles_to_explain: puzzles };
+    return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, s), ...(listed && { games: listed }), ...checks, ...explained, analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
   });
 
   server.registerTool("explore_habits", {
@@ -470,9 +473,11 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
       if (!row) throw new Error(`There is no marked move "${played}" by the player in game "${id}". Use find_mistakes.`);
       return { ...game(id), ...row };
     });
+    const { puzzle_ideas, ...told } = edition, found = puzzlesOf(sql, s);
+    const puzzles = puzzle_ideas ? explain(puzzle_ideas, found, ideasOf(sql, player)) : { puzzles: found };
     const { no, repeated } = save(sql, player, accounts, date, edition, (number) => ({
-      player, no: number, date, accounts, period: dates, record, ...edition, ...rest, ...(checked && { checklist: checked }),
-      lead: withGame(edition.lead), briefs: edition.briefs.map(withGame), positions, puzzles: puzzlesOf(sql, s),
+      player, no: number, date, accounts, period: dates, record, ...told, ...rest, ...(checked && { checklist: checked }),
+      lead: withGame(edition.lead), briefs: edition.briefs.map(withGame), positions, ...puzzles,
     }));
     return answer({ saved: true, player, no, date, page: origin + editionPath(player, no), ...(repeated && { note: "This edition was saved before, so no new one was made." }) });
   });
