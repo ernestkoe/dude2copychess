@@ -9,6 +9,7 @@ import type { Collector } from "./collector.ts";
 import { draft, list, playerOf, read, save } from "./editions.ts";
 import type { Sql, Value } from "./games.ts";
 import { explore, leads, load, restarts, test, unknown } from "./habits.ts";
+import { editionPath } from "./paper.ts";
 import type { Runner } from "./runner.ts";
 import { SKILL } from "./skill.ts";
 
@@ -126,7 +127,7 @@ type Period = { accounts?: string[] | undefined; from: string; to: string; time_
 
 let skills: Promise<SkillCatalog> | undefined;
 
-export async function mcpServer(sql: Sql, collector: Collector, runner: Runner): Promise<McpServer> {
+export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, origin: string): Promise<McpServer> {
   skills ??= SkillCatalog.load(memorySkillFiles({ "make-edition/SKILL.md": SKILL }), { strict: true });
   const server = new McpServer({ name: "dude2copychess", version: "1.1.0" }, { instructions: INSTRUCTIONS, extensions: [await skills] });
 
@@ -435,7 +436,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner):
       player, no: number, date, accounts, period: dates, record, ...edition, ...rest,
       lead: withGame(edition.lead), briefs: edition.briefs.map(withGame), positions,
     }));
-    return answer({ saved: true, player, no, date, ...(repeated && { note: "This edition was saved before, so no new one was made." }) });
+    return answer({ saved: true, player, no, date, page: origin + editionPath(player, no), ...(repeated && { note: "This edition was saved before, so no new one was made." }) });
   });
 
   server.registerTool("read_editions", {
@@ -448,7 +449,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner):
     annotations: READ_ONLY,
   }, async ({ no, player }) => {
     const editions = list(sql, player);
-    if (no === undefined) return answer({ editions });
+    if (no === undefined) return answer({ editions: editions.map((e) => ({ ...e, page: origin + editionPath(e.player, e.no) })) });
     const players = [...new Set(editions.map((e) => e.player))];
     if (players.length > 1) throw new Error(`Give the player too: ${players.join(", ")}.`);
     const edition = players[0] === undefined ? null : read(sql, players[0], no);

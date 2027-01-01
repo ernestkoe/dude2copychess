@@ -3,6 +3,7 @@
 // Not affiliated with chess.com.
 
 import { callUpstream, UPSTREAM, type AppEnv } from "./upstream.ts";
+import { gate, respond } from "./web.ts";
 
 export { Library } from "./library.ts";
 
@@ -224,11 +225,14 @@ export default {
     }
     // The analysis runner has a key of its own, which opens nothing else.
     if (url.pathname === "/analysis") return (await refuse(request, env, "ANALYSIS_KEY")) ?? library(env).fetch(request);
+    // The pages need the owner's sign-in or a share link. The key does not open them.
+    const page = await gate(request, !!ctx.access, () => library(env));
+    if (page) return page;
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text("Read-only: use GET.\n", 405, { allow: "GET, HEAD, OPTIONS" });
     }
-    if (url.pathname === "/") return text(help(url.origin));
+    if (url.pathname === "/") return ctx.access ? respond(request, 302, null, { location: "/paper" }) : text(help(url.origin));
     const refusal = await refuse(request, env);
     if (refusal) return refusal;
     try {

@@ -22,7 +22,7 @@ The point is honesty: many patterns look real and are luck. So find habits in on
 6. **Follow the verdicts.** \`printed\` held up. \`watching\` did not hold up clearly, but may be real. \`left out\` was luck, or has another explanation. If nothing is \`printed\`, the lead story says that nothing held up. Do not fill the space.
 7. **Read two or three of the example games** with \`get_analysis\`, so that you describe what really happened. Find positions for the reader with \`find_mistakes\`.
 8. **Write it** and call \`save_edition\` once. Give each check its exact \`habit\` name. The tool adds the record, openings, ratings and positions itself.
-9. **Show it.** Give the person the edition in your reply, or as a page if they want one.
+9. **Show it.** Give the person the edition in your reply, and the address in \`page\` that \`save_edition\` gave. There they can read it as a newspaper after signing in, and share it.
 
 ## Write it well
 

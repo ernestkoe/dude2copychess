@@ -126,7 +126,7 @@ test("editions get the next number, are filled in, and cannot be changed", async
   const again = await save({ player: "Bob" });
   assert.deepEqual([again.no, /saved before/.test(again.note)], [1, true]);
   // Another spelling, or only one of the accounts, is still the same person.
-  assert.deepEqual(await save({ player: "BOB", accounts: ["bobby"], date: "2027-01-07", edition: { ...edition("Second."), lead: { head: "Second.", text: "Text.", confidence: "Firm." }, positions: [] } }), { saved: true, player: "Bob", no: 2, date: "2027-01-07" });
+  assert.deepEqual(await save({ player: "BOB", accounts: ["bobby"], date: "2027-01-07", edition: { ...edition("Second."), lead: { head: "Second.", text: "Text.", confidence: "Firm." }, positions: [] } }), { saved: true, player: "Bob", no: 2, date: "2027-01-07", page: "https://library/paper/Bob/2" });
   assert.match(await save({ edition: edition("Older.") }), /cannot be older/);
   assert.deepEqual(await tool("read_editions", { no: 1 }), first);
   assert.deepEqual((await tool("read_editions")).editions.map((e: any) => [e.no, e.headline]), [[2, "Second."], [1, "You give back won games."]]);
