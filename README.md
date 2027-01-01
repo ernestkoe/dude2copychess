@@ -25,7 +25,7 @@ Download a range of months:
 
 ### Let AI agents read your games
 
-The MCP server is at `https://YOUR-WORKER/mcp`. Its tools only read:
+The MCP server is at `https://YOUR-WORKER/mcp`. These tools only read:
 
 | Tool | What it does |
 | --- | --- |
@@ -36,6 +36,27 @@ The MCP server is at `https://YOUR-WORKER/mcp`. Its tools only read:
 | `find_mistakes` | Lists the moves that Stockfish marked, with the better line |
 | `summarize_mistakes` | Counts those moves by phase, kind, opening, time left and more |
 | `collection_status` | Shows how many games are stored and analyzed, and when chess.com was last checked |
+
+### Let AI agents make editions
+
+An edition is a numbered report about a player's recent games: what to work on next, what goes well, and what was checked and did not hold up. Ask an agent that is connected to the MCP server to "make a new edition". It needs games with [Stockfish analysis](#add-stockfish-analysis), and at least 40 of them.
+
+The steps are a [skill](https://modelcontextprotocol.io/extensions/skills/overview) that the MCP server gives to apps that load skills from connectors. Other agents get the same text from the tool `edition_guide`. The text is in [`src/skill.ts`](src/skill.ts).
+
+| Tool | What it does |
+| --- | --- |
+| `edition_guide` | Gives the steps |
+| `edition_numbers` | Gives the results, openings and ratings of a period, and what happens after a clear lead |
+| `explore_habits` | Looks for habits in one half of the games |
+| `test_habits` | Tests them on the other half, and says which ones hold up |
+| `save_edition` | Saves an edition under the next number |
+| `read_editions` | Lists the editions, or gives one in full |
+
+Many patterns in a few hundred games are luck. So a habit is found in one half of the games and tested on the other. The split uses only the game's id. [`src/habits.ts`](src/habits.ts) has the rules.
+
+`save_edition` is the only tool that writes. It adds an edition, and no tool can change or delete one.
+
+### Connect an agent
 
 An agent that can send a header uses your access key. Claude's custom connectors sign in instead: see [Sign in with Cloudflare](#sign-in-with-cloudflare).
 

@@ -1,0 +1,154 @@
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { Library } from "../src/library.ts";
+import { halfOf } from "../src/habits.ts";
+
+// 120 games of one line, in which Bob plays 3. Ng5 too fast and loses a knight
+// whenever he has White, and gives back a won game as Black.
+const BLUNDER = [["e4", 5, 0.3], ["e5", 9, 0.2], ["Nf3", 5, 0.3], ["Nc6", 9, 0.2], ["Ng5", 2, -4], ["Qxg5", 30, -4.1], ["d4", 20, -4.2], ["Qg6", 20, -4]] as const;
+const WON = [["d4", 9, 0.2], ["d5", 9, 0.2], ["Nc3", 9, 0], ["Nf6", 9, 0.1], ["Nxd5", 9, -4], ["Nxd5", 9, -4], ["e4", 9, -3.9], ["Nf4", 9, 0], ["Bxf4", 9, 0.1], ["e6", 9, 3]] as const;
+const clock = (s: number) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+function annotated(line: readonly (readonly [string, number, number])[]): string {
+  const left = [900, 900];
+  return '[White "x"]\n\n' + line.map(([san, spent, score], i) => {
+    left[i % 2] = left[i % 2]! - spent;
+    return `${(i >> 1) + 1}.${i % 2 ? ".." : ""} ${san}${san === "Ng5" ? " $4" : ""} { [%clk ${clock(left[i % 2]!)}] } { [%eval ${score}] }${san === "Ng5" ? " (3. Bb5 { a (better) line } a6)" : ""}`;
+  }).join(" ") + " 0-1";
+}
+
+let db: DatabaseSync, library: Library;
+const idOf = (i: number) => `0000000${(i % 16).toString(16)}-${i}`;
+const START = Date.UTC(2026, 9, 1) / 1000;
+
+function insert(table: string, row: Record<string, string | number | null>) {
+  db.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => "?")})`).run(...Object.values(row));
+}
+
+before(() => {
+  db = new DatabaseSync(":memory:");
+  globalThis.fetch = async () => { throw new TypeError("offline"); };
+  const exec = (query: string, ...values: (string | number | null)[]) => {
+    if (values.length === 0 && query.includes("CREATE")) { db.exec(query); return { toArray: () => [] }; }
+    const rows = db.prepare(query).all(...values);
+    return { toArray: () => rows };
+  };
+  library = new Library({ storage: { sql: { exec }, transactionSync: (work: () => void) => work() } } as unknown as DurableObjectState,
+    { CHESS_USERS: "bob, bobby" } as unknown as ConstructorParameters<typeof Library>[1]);
+  for (let i = 0; i < 121; i++) {
+    const white = i % 3 !== 0, result = white ? (i % 5 ? "loss" : "win") : "loss", id = idOf(i);
+    insert("games", {
+      account: i % 10 ? "bob" : "bobby", id, url: `https://www.chess.com/game/live/${i}`, month: "2026-10", ended_at: START + i * 20_000, color: white ? "white" : "black",
+      result, ending: "resigned", opponent: "rival", rating: 1000 + i, opponent_rating: 1000 + i, time_class: "rapid", time_control: "900+0", rated: 1, rules: "chess",
+      eco: "C50", opening: white ? "Kings Knight" : "Queens Pawn", moves: 4, pgn: "x",
+    });
+    if (i === 120) continue; // not analyzed yet
+    insert("analyses", { account: i % 10 ? "bob" : "bobby", id, analyzed_at: 1, pgn: annotated(white ? BLUNDER : WON) });
+    if (white) insert("mistakes", { account: i % 10 ? "bob" : "bobby", id, ply: 5, mine: 1, severity: "blunder", phase: "opening", kind: "lost_material", piece: "knight", played: "3. Ng5", best: "3. Bb5", played_line: "a", best_line: "b", score_before: "+0.20", score_after: "-4.00", win_drop: 30, clock: 888, spent: 2, fen: "fen" });
+  }
+});
+
+async function rpc(method: string, params: unknown, version = "2025-06-18") {
+  const res = await library.fetch(new Request("https://library/mcp", {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": version },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  }));
+  const body = await res.text();
+  return JSON.parse(body.match(/^data: (.*)$/m)?.[1] ?? body);
+}
+async function tool(name: string, args: Record<string, unknown> = {}) {
+  const { result } = await rpc("tools/call", { name, arguments: args });
+  const text: string = result.content[0].text;
+  return result.isError || name === "edition_guide" ? text : JSON.parse(text);
+}
+const PERIOD = { from: "2026-10-01", to: "2026-12-31" };
+
+test("the split uses only the id and gives two halves", () => {
+  assert.equal(halfOf("1234567a-bcde"), "first_half");
+  assert.equal(halfOf("12345671-bcde"), "kept_aside");
+  assert.equal(halfOf("abcdefab-0000"), "kept_aside");
+});
+
+test("the numbers of a period", async () => {
+  const n = await tool("edition_numbers", PERIOD);
+  assert.deepEqual([n.record, n.analyzed_games, n.games_not_analyzed_yet], [[121, 16, 0, 105], 120, 1]);
+  assert.deepEqual(n.openings, [{ opening: "Kings Knight", color: "white", record: [80, 16, 0, 64] }, { opening: "Queens Pawn", color: "black", record: [41, 0, 0, 41] }]);
+  // As Black, Bob was ahead in all 40 analyzed games and lost them. The opponents were ahead in the 80 others.
+  assert.deepEqual(n.clear_leads.you, { clearly_ahead: [40, 0, 0, 40], lead_kept: [0, 0, 0, 0], lead_slipped: [40, 0, 0, 40], chance_right_after_slip: 50, lost_on_time_after_lead: 0 });
+  assert.deepEqual(n.clear_leads.opponents.clearly_ahead, [120, 104, 0, 16]);
+  assert.deepEqual(n.ratings.map((r: any) => [r.account, r.months.map((m: any) => m.month)]), [["bob", ["2026-10"]], ["bobby", ["2026-10"]]]);
+  assert.deepEqual((await tool("edition_numbers", { ...PERIOD, accounts: ["Bobby"] })).record, [13, 8, 0, 5]);
+  assert.match(await tool("edition_numbers", { from: "2026-12-31", to: "2026-01-01" }), /is after/);
+});
+
+test("habits are found in one half and tested on the other", async () => {
+  const found = await tool("explore_habits", PERIOD);
+  assert.equal(found.games_explored + found.games_kept_aside, 120);
+  assert.ok(found.weaknesses.some((w: any) => w.habit.includes("under 5 s")) === false); // no opponent moves that fast, so there is nothing to compare
+  const leads = found.weaknesses.find((w: any) => w.habit === "clear leads given back");
+  assert.deepEqual([leads.you, leads.compared_with > 80], [0, true]);
+
+  const { results, chance_of_a_lucky_pass } = await tool("test_habits", { ...PERIOD, habits: [{ habit: "clear leads given back" }, { habit: "knight moves" }, { habit: "as white", expect: "strength" }] });
+  assert.equal(chance_of_a_lucky_pass, "14%");
+  assert.equal(results[0].verdict, "printed");
+  assert.ok(results[0].cost_to_print <= results[0].kept_aside.cost);
+  for (const { game } of results[0].examples) assert.equal(halfOf(game), "kept_aside");
+  // The knight is lost in some positions and not in others that are like them, or it is left out with a reason.
+  assert.ok(["printed", "left out"].includes(results[1].verdict));
+  assert.equal(results[2].expect, "strength");
+  assert.match(await tool("test_habits", { ...PERIOD, habits: [{ habit: "nonsense" }] }), /no habit "nonsense"/);
+  assert.match(await tool("test_habits", { ...PERIOD, habits: [{ habit: "as white" }], older_from: "2026-01-01", older_to: "2026-10-05" }), /must end before/);
+});
+
+const edition = (head = "You give back won games.") => ({
+  lead: { head, text: "Text.", confidence: "Firm.", parts: [{ title: "All", you: [40, 0, 0, 40], opponents: [120, 104, 0, 16] }], example: { game: idOf(3), text: "You were ahead." } },
+  checks: [{ title: "Leads", verdict: "printed", first_half: 3, kept_aside: 4, note: "Lead story." }],
+  method: ["Half and half."], positions: [{ game: idOf(1), played: "3. Ng5" }],
+});
+
+test("editions get the next number, are filled in, and cannot be changed", async () => {
+  const save = (args: Record<string, unknown> = {}) => tool("save_edition", { ...PERIOD, date: "2026-12-31", edition: edition(), ...args });
+  assert.deepEqual((await tool("read_editions")).editions, []);
+  assert.match(await save(), /give their name/);
+  assert.match(await save({ player: "Bob", to: "2027-01-05" }), /after the date/);
+  assert.match(await save({ player: "Bob", edition: { ...edition(), positions: [{ game: idOf(1), played: "9. Qh5" }] } }), /no marked move/);
+  assert.match(await save({ player: "Bob", edition: { ...edition(), lead: { ...edition().lead, parts: [{ title: "x", you: [5, 1, 1, 1], opponents: [1, 1, 0, 0] }] } } }), /sum/);
+  assert.deepEqual((await tool("read_editions")).editions, []);
+
+  assert.equal((await save({ player: "Bob" })).no, 1);
+  const first = await tool("read_editions", { no: 1 });
+  assert.deepEqual([first.player, first.no, first.date, first.record, first.positions[0].best], ["Bob", 1, "2026-12-31", [121, 16, 0, 105], "3. Bb5"]);
+  assert.equal(first.lead.example.url, "https://www.chess.com/game/live/3");
+
+  const again = await save({ player: "Bob" });
+  assert.deepEqual([again.no, /saved before/.test(again.note)], [1, true]);
+  // Another spelling, or only one of the accounts, is still the same person.
+  assert.deepEqual(await save({ player: "BOB", accounts: ["bobby"], date: "2027-01-07", edition: { ...edition("Second."), lead: { head: "Second.", text: "Text.", confidence: "Firm." }, positions: [] } }), { saved: true, player: "Bob", no: 2, date: "2027-01-07" });
+  assert.match(await save({ edition: edition("Older.") }), /cannot be older/);
+  assert.deepEqual(await tool("read_editions", { no: 1 }), first);
+  assert.deepEqual((await tool("read_editions")).editions.map((e: any) => [e.no, e.headline]), [[2, "Second."], [1, "You give back won games."]]);
+  assert.match(await tool("read_editions", { no: 9 }), /no edition 9/);
+});
+
+test("the steps are there as a skill and as a tool, and say the same", async () => {
+  const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} } };
+  const call = async (method: string, params: object = {}) => {
+    const res = await library.fetch(new Request("https://library/mcp", {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...("uri" in params ? { "mcp-name": String(params.uri) } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, ...meta } }),
+    }));
+    const body = await res.text();
+    return JSON.parse(body.match(/^data: (.*)$/m)?.[1] ?? body);
+  };
+  const { result } = await call("server/discover");
+  assert.ok(result.capabilities.extensions["io.modelcontextprotocol/skills"], JSON.stringify(result));
+  const [skill] = (await call("skills/list")).result.skills;
+  assert.equal(skill.frontmatter.name, "make-edition");
+  const text = (await call("resources/read", { uri: skill.uri })).result.contents[0].text;
+  assert.equal(Buffer.byteLength(text), skill.resources[0].size);
+  const guide = await tool("edition_guide");
+  assert.ok(text.endsWith(guide) && guide.startsWith("# Make an edition"));
+  // Every tool that the steps name must exist.
+  const names = (await rpc("tools/list", {})).result.tools.map((t: any) => t.name);
+  for (const [, name] of guide.matchAll(/`((?:read|edition|explore|test|save|find|get)_\w+)`/g)) assert.ok(names.includes(name), name);
+});

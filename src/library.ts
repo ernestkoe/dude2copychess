@@ -5,6 +5,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { migrate, type Sql } from "./games.ts";
 import { Analysis } from "./analysis.ts";
 import { Collector } from "./collector.ts";
+import { migrateEditions } from "./editions.ts";
 import { mcpServer } from "./mcp.ts";
 import { Runner } from "./runner.ts";
 import { type AppEnv } from "./upstream.ts";
@@ -18,6 +19,7 @@ export class Library implements DurableObject {
   constructor(state: DurableObjectState, env: AppEnv) {
     const sql: Sql = state.storage.sql;
     migrate(sql);
+    migrateEditions(sql);
     const transaction = (work: () => void) => state.storage.transactionSync(work);
     this.collector = new Collector(sql, transaction, env);
     this.analysis = new Analysis(sql, transaction);

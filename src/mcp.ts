@@ -1,16 +1,23 @@
-// The tools that AI agents use to find and read games. All of them only read.
+// The tools that AI agents use to find and read games, and to make editions. All of
+// them only read, except save_edition, which adds and never changes or deletes.
 
 import { McpServer } from "@modelcontextprotocol/server";
+import { memorySkillFiles, SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import { z } from "zod";
 import { KINDS, PHASES, SEVERITIES, waiting } from "./analysis.ts";
 import type { Collector } from "./collector.ts";
+import { draft, list, playerOf, read, save } from "./editions.ts";
 import type { Sql, Value } from "./games.ts";
+import { explore, leads, load, restarts, test } from "./habits.ts";
 import type { Runner } from "./runner.ts";
+import { SKILL } from "./skill.ts";
 
 const INSTRUCTIONS = `Chess games that the owner played on chess.com, collected automatically.
 Start with summarize_games or find_games, then read chosen games with get_games.
 Stockfish analyzes each game soon after it ends, and older games a few at a time. To find habits worth fixing, start with
 summarize_mistakes, look at examples with find_mistakes, and read whole games with get_analysis.
+To make an edition, a chess report, a player profile or advice on what to work on next, load the skill
+skill://make-edition/SKILL.md, or call edition_guide, and follow it. Saved editions are in read_editions.
 "win", "loss", "color" and "rating" are always from the side of the owner's account.
 All times are UTC. For a day in the owner's time zone, pass times with an offset.`;
 
@@ -106,8 +113,22 @@ function whereMistake(f: Omit<MistakeFilters, "phase" | "kind" | "piece"> & Part
 
 const answer = (value: unknown) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value) }] });
 
-export function mcpServer(sql: Sql, collector: Collector, runner: Runner): McpServer {
-  const server = new McpServer({ name: "dude2copychess", version: "1.0.0" }, { instructions: INSTRUCTIONS });
+// What the tools for an edition have in common. Their dates are required, so that a
+// habit is tested on the same games it was not looked for in.
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use 2026-12-31");
+const period = {
+  accounts: z.array(z.string()).min(1).optional().describe("The player's usernames. Leave out for all accounts."),
+  from: day.describe("First day, such as 2026-07-01"),
+  to: day.describe("Last day, such as 2026-12-31"),
+  time_class: z.enum(["bullet", "blitz", "rapid"]).default("rapid"),
+};
+type Period = { accounts?: string[] | undefined; from: string; to: string; time_class: "bullet" | "blitz" | "rapid" };
+
+let skills: Promise<SkillCatalog> | undefined;
+
+export async function mcpServer(sql: Sql, collector: Collector, runner: Runner): Promise<McpServer> {
+  skills ??= SkillCatalog.load(memorySkillFiles({ "make-edition/SKILL.md": SKILL }), { strict: true });
+  const server = new McpServer({ name: "dude2copychess", version: "1.1.0" }, { instructions: INSTRUCTIONS, extensions: [await skills] });
 
   // Picks the accounts and looks for new games, so an agent sees a game that just ended.
   const ready = async (account: string | undefined): Promise<string[]> => {
@@ -290,6 +311,147 @@ export function mcpServer(sql: Sql, collector: Collector, runner: Runner): McpSe
       : `${perGame.replace("{group}", `coalesce(${GROUPS[group_by as keyof typeof GROUPS]}, 'unknown') AS "group",`)} ${grouping}`;
     const groups = sql.exec(query, ...values, min_games, limit + 1).toArray();
     return answer({ ...notes, total, ...(groups.length > limit && { more_groups: true }), groups: groups.slice(0, limit) });
+  });
+
+  const accountsOf = async (asked: string[] | undefined): Promise<string[]> => {
+    if (!asked) return ready(undefined);
+    return [...new Set((await Promise.all(asked.map(ready))).flat())].sort();
+  };
+  const scope = (accounts: string[], { from, to, time_class }: Omit<Period, "accounts">) => {
+    if (from > to) throw new Error(`"from" (${from}) is after "to" (${to}).`);
+    return where({ from, to, time_class }, accounts);
+  };
+  // Only the games of this period count here, unlike in backlog.
+  const missing = ({ clause, values }: ReturnType<typeof scope>) => {
+    const n: number = sql.exec(`SELECT count(*) AS n FROM (SELECT * FROM games ${clause} AND rules = 'chess' AND result <> 'aborted' AND moves > 0) g
+      WHERE NOT EXISTS (SELECT 1 FROM analyses a WHERE a.account = g.account AND a.id = g.id AND a.pgn IS NOT NULL)`, ...values).toArray()[0]!.n;
+    return n > 0 ? { games_not_analyzed_yet: n } : {};
+  };
+  const cutNote = (cut: boolean) => (cut ? { only_newest_games_used: true } : {});
+
+  // The part of an edition that needs no judgment.
+  const numbers = (accounts: string[], dates: Omit<Period, "accounts">) => {
+    const { clause, values } = scope(accounts, dates);
+    const from = `FROM games ${clause} AND rules = 'chess' AND result <> 'aborted'`;
+    const counts = "count(*) AS n, coalesce(sum(result = 'win'), 0) AS w, coalesce(sum(result = 'draw'), 0) AS d, coalesce(sum(result = 'loss'), 0) AS l";
+    const four = (r: Record<string, any>) => [r.n, r.w, r.d, r.l];
+    const openings = sql.exec(`SELECT opening, color, ${counts} ${from} AND opening IS NOT NULL GROUP BY 1, 2 HAVING count(*) >= 8 ORDER BY n DESC LIMIT 16`, ...values).toArray();
+    // The last rating of each month. SQLite takes the other columns from the row with the max.
+    const ratings = sql.exec(`SELECT account, strftime('%Y-%m', ended_at, 'unixepoch') AS month, rating, max(ended_at) AS at, count(*) AS games ${from} GROUP BY 1, 2 ORDER BY 1, 2`, ...values).toArray();
+    return {
+      record: four(sql.exec(`SELECT ${counts} ${from}`, ...values).toArray()[0]!),
+      openings: openings.map((r) => ({ opening: r.opening, color: r.color, record: four(r) })),
+      ratings: accounts.map((account) => ({ account, months: ratings.filter((r) => r.account === account).map(({ month, rating, games }) => ({ month, rating, games })) })).filter((r) => r.months.length > 0),
+    };
+  };
+
+  server.registerTool("edition_guide", {
+    title: "How to make an edition",
+    description: "Read this first when someone asks for an edition, a chess report, a player profile, or what to work on next. Gives the steps, the rules and what the numbers mean. Not needed if you have loaded the make-edition skill.",
+    inputSchema: z.object({}),
+    annotations: READ_ONLY,
+  }, async () => answer(SKILL.replace(/^---[^]*?---\s*/, "")));
+
+  server.registerTool("edition_numbers", {
+    title: "Numbers for an edition",
+    description: "The results of one period: record, openings, rating by month, what happens after a clear lead (3 pawns or more) for the player and for the opponents, and games started soon after the last one. Records are [games, won, drawn, lost].",
+    inputSchema: z.object(period),
+    annotations: READ_ONLY,
+  }, async ({ accounts: asked, ...dates }) => {
+    const accounts = await accountsOf(asked);
+    const s = scope(accounts, dates), { games, cut } = load(sql, s, []);
+    return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, dates), analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
+  });
+
+  server.registerTool("explore_habits", {
+    title: "Look for habits",
+    description: "Scans hundreds of kinds of moves and games for habits that cost or gain points, in only one half of the games. The other half is kept aside for test_habits. Many results are luck, so never report them without a test. Use the habit names as they are in test_habits.",
+    inputSchema: z.object(period),
+    annotations: READ_ONLY,
+  }, async ({ accounts: asked, ...dates }) => {
+    const accounts = await accountsOf(asked);
+    const s = scope(accounts, dates), { games, cut } = load(sql, s, "explore");
+    const first = games.filter((g) => g.half === "first_half");
+    return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), games_explored: first.length, games_kept_aside: games.length - first.length, ...explore(first) });
+  });
+
+  server.registerTool("test_habits", {
+    title: "Test habits",
+    description: "Tests habits from explore_habits on the games that were kept aside, and gives a verdict for each: printed, watching or left out. Use the same accounts, dates and time class as in explore_habits. Call it once, with all your guesses.",
+    inputSchema: z.object({
+      ...period,
+      habits: z.array(z.object({ habit: z.string().max(200), expect: z.enum(["weakness", "strength"]).default("weakness") })).min(1).max(12),
+      older_from: day.optional().describe("An older period to compare with, to see if a habit is new"),
+      older_to: day.optional(),
+    }),
+    annotations: READ_ONLY,
+  }, async ({ accounts: asked, habits, older_from, older_to, ...dates }) => {
+    if (!older_from !== !older_to) throw new Error("Give both older_from and older_to, or neither.");
+    if (older_to && older_to >= dates.from) throw new Error("The older period must end before the first day of the edition.");
+    const accounts = await accountsOf(asked), names = habits.map((h) => h.habit);
+    const s = scope(accounts, dates), { games, cut } = load(sql, s, names);
+    const older = older_from && older_to ? load(sql, scope(accounts, { from: older_from, to: older_to, time_class: dates.time_class }), names) : null;
+    return answer({
+      ...warnings(accounts), ...missing(s), ...cutNote(cut),
+      games: games.length, games_kept_aside: games.filter((g) => g.half === "kept_aside").length, ...(older && { older_games: older.games.length, ...(older.cut && { only_newest_older_games_used: true }) }),
+      chance_of_a_lucky_pass: `${Math.round(100 * (1 - 0.95 ** habits.length))}%`,
+      results: habits.map((guess) => test(guess, games, older?.games ?? [])),
+    });
+  });
+
+  server.registerTool("save_edition", {
+    title: "Save an edition",
+    description: "Saves a finished edition for good, and gives it the next number. It cannot be changed or deleted afterwards, so call this once, when the text is final. The record, openings, ratings and positions are added from the stored games. Follow edition_guide first.",
+    inputSchema: z.object({
+      ...period,
+      player: z.string().trim().min(1).max(60).optional().describe("The player's name. Needed only for their first edition."),
+      date: day.optional().describe("The date on the edition. Leave out for today (UTC)."),
+      edition: draft,
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async ({ accounts: asked, player: name, date = new Date().toISOString().slice(0, 10), edition, ...dates }) => {
+    if (dates.to > date) throw new Error("The period cannot end after the date of the edition.");
+    const accounts = await accountsOf(asked);
+    const player = playerOf(sql, accounts) ?? name;
+    if (!player) throw new Error("This is the player's first edition, so give their name as player.");
+    const { record, ...rest } = numbers(accounts, dates);
+    if (record[0] === 0) throw new Error("There are no games in this period.");
+    const marks = accounts.map(() => "?");
+    const game = (id: string) => {
+      const row = sql.exec(`SELECT id AS game, url, ended_at, color, opponent, result FROM games WHERE id = ? AND account IN (${marks})`, id, ...accounts).toArray()[0];
+      if (!row) throw new Error(`There is no game "${id}". Use ids from find_games.`);
+      return { ...row, ended_at: iso(row.ended_at) };
+    };
+    const withGame = <T extends { example?: { game: string; text: string } | undefined }>(item: T) => (item.example ? { ...item, example: { ...item.example, ...game(item.example.game) } } : item);
+    const positions = edition.positions.map(({ game: id, played }) => {
+      const row = sql.exec(
+        `SELECT played, best, played_line, best_line, score_before, score_after, spent, fen FROM mistakes WHERE id = ? AND played = ? AND mine = 1 AND account IN (${marks})`, id, played, ...accounts).toArray()[0];
+      if (!row) throw new Error(`There is no marked move "${played}" by the player in game "${id}". Use find_mistakes.`);
+      return { ...game(id), ...row };
+    });
+    const { no, repeated } = save(sql, player, accounts, date, edition, (number) => ({
+      player, no: number, date, accounts, period: dates, record, ...edition, ...rest,
+      lead: withGame(edition.lead), briefs: edition.briefs.map(withGame), positions,
+    }));
+    return answer({ saved: true, player, no, date, ...(repeated && { note: "This edition was saved before, so no new one was made." }) });
+  });
+
+  server.registerTool("read_editions", {
+    title: "Read editions",
+    description: "Without a number, lists the saved editions, newest first. With a number, returns that edition in full.",
+    inputSchema: z.object({
+      no: z.number().int().min(1).optional(),
+      player: z.string().optional().describe("Needed only if there are editions of more than one player"),
+    }),
+    annotations: READ_ONLY,
+  }, async ({ no, player }) => {
+    const editions = list(sql, player);
+    if (no === undefined) return answer({ editions });
+    const players = [...new Set(editions.map((e) => e.player))];
+    if (players.length > 1) throw new Error(`Give the player too: ${players.join(", ")}.`);
+    const edition = players[0] === undefined ? null : read(sql, players[0], no);
+    if (!edition) throw new Error(`There is no edition ${no}.`);
+    return answer(edition);
   });
 
   server.registerTool("collection_status", {

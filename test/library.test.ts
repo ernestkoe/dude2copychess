@@ -374,8 +374,8 @@ test("wrong input gives an error the agent can act on", async () => {
   assert.match(await tool("find_games"), /CHESS_USERS/);
 });
 
-test("every tool is marked as read-only", async () => {
+test("every tool is marked as read-only, except the one that saves", async () => {
   const { result } = await rpc("tools/list", {});
-  assert.equal(result.tools.length, 7);
-  assert.ok(result.tools.every((t: { annotations: { readOnlyHint: boolean } }) => t.annotations.readOnlyHint));
+  assert.equal(result.tools.length, 13);
+  assert.deepEqual(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name), ["save_edition"]);
 });
