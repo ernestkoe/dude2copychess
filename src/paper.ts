@@ -248,6 +248,12 @@ const DEEPER: [title: string, text: string, ask: string][] = [
   ["Old or new", "See if a habit is new, or if you have had it for years. This is the longest one.", "Look for habits in my last six months, and compare them with my older games."],
   ["One question", "Ask about one thing, such as an opening, a color or the clock. You get a short answer, and nothing is saved.", "How do I do with Black against 1. e4?"],
 ];
+// Chessable has no way to receive puzzles from another site, so the player imports the file.
+const puzzlesPart = (n: number, path: string): string => `<section class="section stack g14" id="puzzles"><h2 class="h34">Your puzzles</h2>
+<p>${n === 1 ? "One mistake in these games makes a good puzzle" : `${count(n)} mistakes in these games make good puzzles`}. In each one, a single move is clearly best. It starts with your opponent’s last move, and then it is your turn.</p>
+<div class="buttons"><a class="btn dark" href="${esc(path)}/puzzles.pgn" download>Save for Chessable</a></div>
+<p class="small">This saves a PGN file. On the Chessable website, make a course of the type Tactics. Then choose Tools, Import PGN. Turn off “Import all sub-variations as their own item”.</p></section>`;
+
 const deeper = (): string => `<section class="section stack g14" id="deeper"><h2 class="h34">Go deeper</h2>
 <p class="serif s20">A few games show what happened. Only many games can show a habit. To go further back, ask Claude one of these.</p>
 <div class="choices">${map(DEEPER, ([title, text, ask]) => `<div class="stack g8 ruled"><h3 class="h24">${title}</h3><p>${text}</p><p><b>Ask: </b><i>${ask}</i></p></div>`)}</div></section>`;
@@ -457,7 +463,7 @@ ${share.url ? `<p>Anyone with this link can read this analysis without signing i
 
   return document_(`${SHORT}, Game analysis No. ${esc(e.no)}: ${esc(lead.head)}`, [
     header, front, two("cost", gap, how), gamesList(list(e.games)), briefs && `<section class="section cols pair briefs">${briefs}</section>`,
-    two("pair", checked, made), two("back", opened.length ? openings(opened) : "", rated), issues ? deeper() : "", sharing, back,
+    two("pair", checked, made), two("back", opened.length ? openings(opened) : "", rated), issues && list(e.puzzles).length ? puzzlesPart(list(e.puzzles).length, path) : "", issues ? deeper() : "", sharing, back,
     `<script nonce="${esc(nonce)}">${SCRIPT}</script>`,
   ].filter(Boolean).join("\n"));
 }

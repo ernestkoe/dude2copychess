@@ -289,6 +289,15 @@ test("games wait for analysis, newest first, until a result or a problem is stor
   assert.match(await read({ ids: ["id-3"], clocks: true }), /%clk/);
 });
 
+test("a puzzle is stored with its mistake, and a broken one is refused", async () => {
+  months["2026/12"] = [game(1, NOW - HOUR)];
+  await collect();
+  const puzzle = { before: "4k3/8/8/8/8/8/8/4K2R b K - 3 2", last: "Kf8", line: ["h1h8"], san: ["Rh8+"], also_wins: null, mate_in: null, score: 5.2, rest: null };
+  for (const bad of [{ san: ["Rh8+", "Kg7"] }, { rest: "a } b" }, { before: 'x"]' }]) assert.equal((await analysis(result(1, [mistake(4, { puzzle: { ...puzzle, ...bad } })]))).status, 400);
+  assert.equal((await analysis(result(1, [mistake(4, { puzzle }), mistake(6, { puzzle: null }), mistake(8)]))).status, 200);
+  assert.deepEqual(db.prepare("SELECT puzzle FROM mistakes ORDER BY ply").all().map((row) => JSON.parse(String(row.puzzle))), [puzzle, null, null]);
+});
+
 test("a game that never gets an answer is given up after five tries", async () => {
   await collect();
   // The table as it was before tries were counted.

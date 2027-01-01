@@ -1,0 +1,61 @@
+// Puzzles from the player's own mistakes. The analysis job checks that each has one clearly best
+// move. A puzzle opens one move earlier, so that the opponent's last move is seen first.
+
+import { z } from "zod";
+import type { Sql, Value } from "./games.ts";
+
+const fen = z.string().max(100).regex(/^[1-8pnbrqkPNBRQK/]+ [wb] \S+ \S+ \d+ \d+$/);
+const san = z.string().max(10).regex(/^[A-Za-z0-9+#=-]+$/);
+const notes = z.string().max(500).regex(/^[^{}]*$/);
+
+// As the analysis job sends it. `line` and `san` are the same moves: the answer, the reply, the next answer.
+export const puzzle = z.object({
+  before: fen, last: san, line: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][nbrq]?$/)).min(1).max(20), san: z.array(san).min(1).max(20),
+  also_wins: san.nullable(), mate_in: z.number().int().nullable(), score: z.number().nullable(), rest: notes.nullable(),
+}).refine((p) => p.line.length === p.san.length, "line and san must have the same moves");
+
+export interface Puzzle extends z.infer<typeof puzzle> { id: string; game: string; url: string | null; fen: string; played: string }
+
+const MOST = 30;
+
+// The puzzles from the games that a query on "games" picks, with the biggest mistakes first.
+export function puzzlesOf(sql: Sql, games: { clause: string; values: Value[] }): Puzzle[] {
+  return sql.exec(
+    `SELECT g.id AS game, g.url, m.ply, m.played, m.fen, m.puzzle FROM (SELECT account, id, url FROM games ${games.clause}) g
+     JOIN mistakes m ON m.account = g.account AND m.id = g.id WHERE m.mine = 1 AND m.puzzle IS NOT NULL ORDER BY m.win_drop DESC, g.id, m.ply LIMIT ${MOST}`, ...games.values,
+  ).toArray().map(({ ply, puzzle: made, ...row }) => ({ id: `${row.game}-${ply}`, ...row, ...JSON.parse(made) }) as Puzzle);
+}
+
+const numbered = (at: number, black: boolean, move: string): string => `${at}${black ? "..." : "."} ${move}`;
+
+// One game per puzzle, in the form that Chessable's guide asks for: comments only in { }, and no side lines.
+function game(p: Puzzle, n: number): string {
+  const [, turn, , , , no] = p.before.split(" ");
+  // The opponent moves first. After a move by Black, the number goes up.
+  const theirs = turn === "b", mine = !theirs, at = Number(no), from = at + (theirs ? 1 : 0), side = mine ? "Black" : "White";
+  const told = [
+    p.mate_in !== null ? `This forces checkmate in ${p.mate_in}.` : p.score !== null && p.score >= 1 ? `${side} is ahead by about ${Math.round(p.score)} ${Math.round(p.score) === 1 ? "pawn" : "pawns"} after this move.` : "This is clearly the best move.",
+    p.also_wins && `${numbered(from, mine, p.also_wins)} also wins, but it takes longer.`,
+  ].filter(Boolean).join(" ");
+  const ends = p.rest ? `Checkmate follows. The main line is ${p.rest}.` : "";
+  const moves = p.san.map((move, i) => {
+    const black = mine !== (i % 2 === 1), number = from + Math.floor((i + (mine ? 1 : 0)) / 2);
+    const comment = [i === 0 && told, i === p.san.length - 1 && ends].filter(Boolean).join(" ");
+    return (i < 2 || !black ? numbered(number, black, move) : move) + (comment && ` { ${comment} }`);
+  });
+  const url = /^https:\/\/www\.chess\.com\/[\w/-]+$/.test(p.url ?? "") ? p.url : "?";
+  return `[Event "Agentic Chess Kit puzzles"]
+[Site "${url}"]
+[Date "????.??.??"]
+[Round "${n}"]
+[White "Puzzle ${n}"]
+[Black "${side} to move"]
+[Result "*"]
+[FEN "${p.before}"]
+[SetUp "1"]
+
+${numbered(at, theirs, p.last)} { ${side} to move. In the game you played ${p.played}. Find a better move. } ${moves.join(" ")} *
+`;
+}
+
+export const puzzlesPgn = (puzzles: Puzzle[]): string => puzzles.map((p, i) => game(p, i + 1)).join("\n");
