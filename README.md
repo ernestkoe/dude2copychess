@@ -63,6 +63,12 @@ Many patterns in a few hundred games are luck. So a habit is found in one half o
 
 `save_edition` is the only tool that writes. It adds an analysis, and no tool can change or delete one.
 
+### Score your games with a checklist
+
+If you ask yourself the same few questions before each move, an analysis can show which of them could have caught your mistakes. Give Claude your questions once, when you ask for a game analysis. They are saved with that analysis, and the next one uses them again. This works for analyses of up to 20 single games.
+
+Your questions stay in your own Worker. None are in this repository. [`src/checklist.ts`](src/checklist.ts) has the rules for which mistakes count.
+
 ### Read your analyses
 
 `https://YOUR-WORKER/paper` shows the analysis that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each one's own address. An analysis also has a button that saves its puzzles as a PGN file for [Chessable](https://www.chessable.com). A puzzle is one of your mistakes where a single move was clearly best. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
@@ -71,7 +77,7 @@ Many patterns in a few hundred games are luck. So a habit is found in one half o
 
 On the page of an analysis, **Make a share link** gives a secret address, `https://YOUR-WORKER/s/TOKEN`. Anyone with the link can read that one analysis without signing in, and nothing else.
 
-A shared analysis shows your usernames, ratings and mistakes. The link works until you press **Switch the link off**. A new link then has a new address, and the old one stays dead. No MCP tool can make or show a link.
+A shared analysis shows your usernames, ratings and mistakes. It does not show your checklist. The link works until you press **Switch the link off**. A new link then has a new address, and the old one stays dead. No MCP tool can make or show a link.
 
 ### Connect an agent
 

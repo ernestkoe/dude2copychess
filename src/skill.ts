@@ -29,12 +29,25 @@ Reading many games uses up a daily limit of the server. One deep analysis uses o
 1. **Get the games.** Call \`edition_numbers\` without dates. It lists the ten games, with the biggest lead and the least time left in each. If the person wants another number, give \`last\`. If \`games_not_analyzed_yet\` is there, say how many games are missing, or wait.
 2. **Read them all** with \`get_analysis\`, five at a time. Find positions for the reader with \`find_mistakes\` and \`puzzles: true\`, so that each has one clearly best move. If there are too few, leave \`puzzles\` out.
 3. **Check the known habits.** Call \`read_editions\` without a number for the list, and read the newest one that has checks. If there is one, call \`test_habits\` one time with its \`habit\` names, on the last six months. Do not search for new habits. If there is none, or there are under 40 games in that time, leave out \`checks\`.
-4. **Write what happened.** The lead is what these games had in common, or the moment that decided most points. Ten games are too few to show a habit, so never call something in them a habit, a trend or an improvement, and give no cost. Say in \`confidence\` that these are only ten games and that it may be luck. You may add what the last six months show, if \`test_habits\` gave \`printed\`. Use the kind \`note\` for briefs.
-5. **Write one or two short sentences for each game** in \`games\`. Say what decided it.
-6. **Save it** with \`save_edition\`, with \`games\` and without dates. If you have checks, put the dates of the six months in \`checks_period\`. Say in \`method\` which games it covers and that you did not look for new habits.
-7. **Show it.** Give the person the result in your reply, and the address in \`page\`. Then offer the deeper choices.
+4. **Go through the checklist**, if \`edition_numbers\` gives one. See "The checklist" below.
+5. **Write what happened.** The lead is what these games had in common, or the moment that decided most points. Ten games are too few to show a habit, so never call something in them a habit, a trend or an improvement, and give no cost. Say in \`confidence\` that these are only ten games and that it may be luck. You may add what the last six months show, if \`test_habits\` gave \`printed\`. Use the kind \`note\` for briefs.
+6. **Write one or two short sentences for each game** in \`games\`. Say what decided it.
+7. **Save it** with \`save_edition\`, with \`games\` and without dates. If you have checks, put the dates of the six months in \`checks_period\`. Say in \`method\` which games it covers and that you did not look for new habits.
+8. **Show it.** Give the person the result in your reply, and the address in \`page\`. Then offer the deeper choices.
 
 For a longer stretch, do the same with dates, and leave out \`games\`.
+
+## The checklist
+
+Some players have a short list of questions that they ask before each move. An analysis of up to 20 single games then says which questions could have caught each mistake. \`edition_numbers\` gives the questions of the last analysis and \`mistakes_to_check\`. If a player gives you their questions for the first time, use those, and take the mistakes from \`find_mistakes\`. If there are no questions, leave out \`checklist\` and do not make any up.
+
+1. **Copy the questions** as they are, so that the counts stay the same from one analysis to the next. Change them only if the player asks.
+2. **Look at every mistake** in \`mistakes_to_check\`. Look at the position in \`fen\`, the opponent's last move in the game, and both lines.
+3. **Give it each letter that could have caught it.** Follow \`counts\`. The player must have been able to see it by asking that one question at the board. Many mistakes get two letters. If no question fits, give none. That is a real answer too.
+4. **Say what there was to see** in \`text\`, in one or two short sentences. Name the piece and the square. Check in \`fen\` that each thing you say is true.
+5. **Do not compare letters that are close.** In ten games, 19 against 18 is no difference. Under 5 mistakes for a letter is too few to say anything about it.
+
+These are counts of mistakes, not grades. A letter with few mistakes does not show that the player asks that question well.
 
 ## Habits
 

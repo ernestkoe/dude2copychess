@@ -167,6 +167,37 @@ test("an analysis of the last games is saved with each game and without checks",
   assert.deepEqual([saved.games.length, saved.games[0].text, saved.games[0].opponent], [10, `Story of ${idOf(120)}.`, "rival"]);
 });
 
+test("a checklist covers every mistake, and the next analysis gets its questions", async () => {
+  const before = await tool("edition_numbers");
+  assert.equal(before.checklist, undefined); // the player has no questions yet
+  const ids: string[] = before.games.map((g: any) => g.game), white = ids.filter((id) => Number(id.split("-")[1]) % 3 && id !== idOf(120));
+  const mark = (id: string, ply: number, played: string, score_before: string, severity = "mistake") => insert("mistakes", { account: Number(id.split("-")[1]) % 10 ? "bob" : "bobby", id, ply, mine: 1, severity, phase: "middlegame", kind: "other", piece: "queen",
+    played, best: "9. Qd1", played_line: "a", best_line: "b", score_before, score_after: "-9.00", win_drop: 12.4, clock: 500, spent: 9, fen: "fen" });
+  mark(white[0]!, 17, "9. Qh5", "+1.00");
+  mark(white[1]!, 17, "9. Qg4", "#4");
+  mark(white[1]!, 19, "10. Qe2", "-4.72"); // already lost
+  mark(white[1]!, 21, "11. Qe3", "#-3"); // already lost
+  mark(white[1]!, 23, "12. Qe4", "+1.00", "inaccuracy");
+
+  const questions = [{ letter: "K", name: "King", ask: "Is my king safe?", counts: "The king could be attacked." }, { letter: "T", name: "Time", ask: "Do I have time?", counts: "Under a minute left." }];
+  const first = { game: white[0], played: "9. Qh5", letters: ["K", "T"], text: "The king was open." }, second = { game: white[1], played: "9. Qg4", letters: [], text: "Nothing showed this." };
+  const save = (mistakes: unknown[], more: object = {}) => tool("save_edition", { date: "2027-01-09", edition: {
+    lead: { head: "Checklist.", text: "Text.", confidence: "May be luck." }, method: ["M."], games: ids.map((game) => ({ game, text: "Story." })), checklist: { questions, mistakes }, ...more } });
+  assert.match(await save([first]), new RegExp(`leaves out 1 of 2 mistakes: 9\\. Qg4 in ${white[1]}`));
+  assert.match(await save([first, first, second]), /a mistake twice/);
+  assert.match(await save([first, second, { ...first, game: white[1], played: "10. Qe2" }]), /do not belong in the checklist: 10\. Qe2/);
+  assert.match(await save([first, { ...second, letters: ["X"] }]), /only letters of the questions/);
+  assert.match(await tool("save_edition", { ...PERIOD, date: "2027-01-09", edition: { ...edition(), checklist: { questions, mistakes: [first] } } }), /needs edition\.games/);
+
+  const { no } = await save([second, first]);
+  const { checklist } = await tool("read_editions", { no });
+  assert.deepEqual(checklist, { questions, mistakes: [{ ...first, best: "9. Qd1", win_drop: 12.4 }, { ...second, best: "9. Qd1", win_drop: 12.4 }] });
+  const next = (await tool("edition_numbers")).checklist;
+  assert.deepEqual([next.questions, next.mistakes_to_check.map((m: any) => m.played)], [questions, ["9. Qh5", "9. Qg4"]]);
+  assert.equal((await tool("edition_numbers", { last: 21 })).checklist, undefined);
+  assert.equal((await tool("edition_numbers", PERIOD)).checklist, undefined);
+});
+
 test("losing on time leaves no time, and a forced mate is a lead", async () => {
   insert("games", { account: "bob", id: "blitz-1", url: null, month: "2026-10", ended_at: START, color: "white", result: "loss", ending: "timeout", opponent: "rival", rating: 1000, opponent_rating: 1000,
     time_class: "blitz", time_control: "900+0", rated: 1, rules: "chess", eco: null, opening: null, moves: 1, pgn: "x" });

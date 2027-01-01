@@ -241,6 +241,28 @@ function gamesList(all: any[]): string {
   })}</div></section>`;
 }
 
+// Which questions of the player's own checklist could have caught each mistake.
+const FEW = 5;
+function checklistPart(c: any, games: any[]): string {
+  const questions = list(c?.questions), mistakes = list(c?.mistakes), n = mistakes.length;
+  if (!questions.length || !n) return "";
+  const line = (m: any) => {
+    const g = games.find((game) => game.game === m.game);
+    return `<div class="game"><div class="row base"><span>${when(m.played, (v) => `You played <b class="red">${v}</b>. `)}${when(m.best, (v) => `Better was <b class="blue">${v}</b>.`)}</span><span class="small nowrap">${Number.isFinite(m.win_drop) ? `Cost ${Math.round(m.win_drop)}` : ""}</span></div>
+<div>${esc(m.text)}</div>${g ? `<div class="small">Against ${esc(g.opponent)}, ${longDate(g.ended_at).replace(/, \d+$/, "")}.${gameLink(g.url)}</div>` : ""}</div>`;
+  };
+  const row = (name: string, ask: string, found: any[]) => `<div class="stack g6 ruled"><div class="row base"><h3 class="h24">${name}</h3><b class="nowrap">${found.length} of ${n}</b></div>
+${ask && `<p>${ask}</p>`}<div class="track"><span class="ink" style="width:${(100 * found.length) / n}%"></span></div>
+${found.length && found.length < FEW && ask ? '<div class="small">Too few to say more about this question.</div>' : ""}
+${found.length ? `<details class="more"><summary class="tap">Show ${found.length === 1 ? "this mistake" : `these ${found.length} mistakes`}</summary>${map(found, line)}</details>` : ""}</div>`;
+  const none = mistakes.filter((m) => !list(m.letters).length);
+  return `<section class="section stack g14" id="checklist"><h2 class="h34">Your checklist</h2>
+<p class="serif s20">You made ${plural(n, "mistake")} that we checked. For each one, we looked at which of your questions could have caught it. One mistake can count for more than one question.</p>
+<div class="choices">${map(questions, (q) => row(`${esc(q.letter)}. ${esc(q.name)}`, esc(q.ask), mistakes.filter((m) => list(m.letters).includes(q.letter))))}
+${none.length ? row("None of them", "", none) : ""}</div>
+<p class="small">A mistake is a move that lowered your chance to win by 10 points or more out of 100. “Cost” is how many points. The first four moves and positions that were already lost do not count. Claude chose the questions for each mistake, so look at the moves and judge for yourself. A few games are not many, so small differences between the questions mean nothing.</p></section>`;
+}
+
 // What the owner can ask for next. The steps for each are in skill.ts.
 const DEEPER: [title: string, text: string, ask: string][] = [
   ["A longer stretch", "See your results, openings and rating over a month or more. It shows where you win and lose points. It does not tell you why.", "Analyze my games from the last three months."],
@@ -263,17 +285,17 @@ const deeper = (): string => `<section class="section stack g14" id="deeper"><h2
 const STYLE = `
 body{margin:0;background:#F2F2F1;color:${INK};font:16px/1.5 'Libre Franklin',Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums lining-nums;overflow-wrap:anywhere}
 a{color:${INK};text-underline-offset:3px}a:hover{color:${RED}}
-h1,h2,h3,p{margin:0}b{font-weight:700}
+h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:600}b{font-weight:700}
 h1,h2,h3,.masthead,.story,.serif,.now,.headline{font-family:Newsreader,Georgia,serif}
 button,input{font:inherit}button,summary{cursor:pointer}
 button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid ${INK};outline-offset:3px}
 [hidden]{display:none!important}
 .page{max-width:1200px;margin:0 auto;padding:24px clamp(16px,4vw,40px) 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
-.masthead{text-align:center;font-weight:800;font-size:clamp(32px,10vw,112px);line-height:1;letter-spacing:-.035em;padding-bottom:14px}
+.masthead{text-align:center;font-weight:600;font-size:clamp(28px,5.2vw,60px);line-height:1.1;letter-spacing:-.015em;padding-bottom:12px}
 .dateline{border-top:1px solid ${INK};border-bottom:4px double ${INK};padding:8px 0;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 24px;font-size:14px}
 .who{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:center;justify-content:space-between;padding:18px 0;border-bottom:1px solid ${INK}}
 .name{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}
-h1{font-size:38px;line-height:1.05;letter-spacing:-.015em}
+h1{font-size:28px;line-height:1.1;letter-spacing:-.01em}
 .cols{display:grid;grid-template-columns:minmax(0,1fr);gap:36px 0}.cols>*{min-width:0}
 @media (min-width:860px){
 .lead{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}.cost{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
@@ -285,22 +307,23 @@ h1{font-size:38px;line-height:1.05;letter-spacing:-.015em}
 .stack{display:flex;flex-direction:column}.g5{gap:5px}.g6{gap:6px}.g8{gap:8px}.g10{gap:10px}.g14{gap:14px}.g16{gap:16px}.g20{gap:20px}.g22{gap:22px}.g26{gap:26px}
 .row{display:flex;justify-content:space-between;gap:12px}.base{align-items:baseline}.wide-gap{gap:16px}.row>*{min-width:0}.nowrap{white-space:nowrap}.row>.nowrap{flex:none}
 .ruled{border-top:1px solid ${INK};padding-top:12px}
-.big{font-weight:700;font-size:clamp(42px,6.2vw,78px);line-height:.98;letter-spacing:-.03em;text-wrap:balance}
-.h34{font-weight:700;font-size:34px;line-height:1.05;letter-spacing:-.015em}
-.h38{font-weight:700;font-size:38px;line-height:1.03;letter-spacing:-.02em;text-wrap:balance}
-.h26{font-size:26px;line-height:1.1}.h24{font-size:24px;line-height:1.1}.h21{font-size:21px;line-height:1.2}
-.story{font-size:22px;line-height:1.4;max-width:30em}.s20{font-size:20px;line-height:1.45}.s19{font-size:19px;line-height:1.45}
+.big{font-size:clamp(30px,4.2vw,50px);line-height:1.08;letter-spacing:-.015em;text-wrap:balance}
+.h34{font-size:26px;line-height:1.15;letter-spacing:-.01em}
+.h38{font-size:29px;line-height:1.12;letter-spacing:-.01em;text-wrap:balance}
+.h26{font-size:22px;line-height:1.2}.h24{font-size:21px;line-height:1.2}.h21{font-size:19px;line-height:1.25}
+.story{font-size:20px;line-height:1.4;max-width:30em}.s20{font-size:19px;line-height:1.45}.s19{font-size:19px;line-height:1.45}
 .try{border-top:1px solid ${INK};padding-top:16px}
 .small{font-size:14px;color:#4A4A4A}.semi{font-weight:600}.red{color:${RED}}.blue{color:${BLUE}}.s14{font-size:14px}
 .track{display:flex;height:18px;border:1px solid ${INK};background:#FFFFFF}
 .won{background:${BLUE}}.drawn{background:#A8A8A8}.lost{background:repeating-linear-gradient(135deg,${RED} 0 1.5px,#FFFFFF 1.5px 6px)}
+.ink{background:${INK}}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px}.legend i{display:inline-block;width:12px;height:12px;border:1px solid ${INK};box-sizing:border-box}
 .step{display:flex;gap:12px}.step b{flex:none;width:14px}
 .board{width:100%;max-width:440px;display:block}
 .better{display:none}.pos:has(details[open]) .better{display:inline}
 .js .pos:not(.on){display:none}html:not(.js) .js-only,.js .nojs-only{display:none}
 .buttons{display:flex;flex-wrap:wrap;gap:10px}
-details[open]{flex-basis:100%}details[open] summary{display:none}
+details[open]{flex-basis:100%}details[open] summary{display:none}.more[open] summary{display:inline-flex}.choices>:has(.more[open]){grid-column:1/-1}.game b{white-space:nowrap}.more summary{text-decoration:underline;text-underline-offset:3px}
 .btn{display:inline-flex;align-items:center;box-sizing:border-box;min-height:44px;padding:0 18px;border:1px solid ${INK};background:transparent;color:${INK};font-weight:600;list-style:none;text-decoration:none}
 .btn::-webkit-details-marker{display:none}
 .dark{background:${INK};color:#FFFFFF}
@@ -352,7 +375,7 @@ all("[data-copy]").forEach((b) => b.addEventListener("click", () => {
 }));
 `;
 
-const FONTS = "https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;0,6..72,800;1,6..72,400&amp;display=swap";
+const FONTS = "https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400&amp;display=swap";
 
 const document_ = (title: string, body: string): string => `<!doctype html>
 <html lang="en">
@@ -462,7 +485,7 @@ ${share.url ? `<p>Anyone with this link can read this analysis without signing i
 <div class="small">A saved analysis never changes. A new one gets the next number and is added here.</div></section>` : "";
 
   return document_(`${SHORT}, Game analysis No. ${esc(e.no)}: ${esc(lead.head)}`, [
-    header, front, two("cost", gap, how), gamesList(list(e.games)), briefs && `<section class="section cols pair briefs">${briefs}</section>`,
+    header, front, two("cost", gap, how), gamesList(list(e.games)), issues ? checklistPart(e.checklist, list(e.games)) : "", briefs && `<section class="section cols pair briefs">${briefs}</section>`,
     two("pair", checked, made), two("back", opened.length ? openings(opened) : "", rated), issues && list(e.puzzles).length ? puzzlesPart(list(e.puzzles).length, path) : "", issues ? deeper() : "", sharing, back,
     `<script nonce="${esc(nonce)}">${SCRIPT}</script>`,
   ].filter(Boolean).join("\n"));
