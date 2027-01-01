@@ -1,6 +1,7 @@
 // Editions: numbered reports about a player. Each is written once and never changed.
 
 import { z } from "zod";
+import { checklist } from "./checklist.ts";
 import type { Sql } from "./games.ts";
 
 export function migrateEditions(sql: Sql): void {
@@ -53,6 +54,7 @@ export const draft = z.object({
   checks_period: z.object({ from: day, to: day }).optional().describe("The dates that test_habits used, if they are not the dates of the analysis"),
   games: z.array(z.object({ game: text(100).describe("Game id"), text: text(300).describe("What happened in this game, in one or two short sentences") })).min(1).max(MOST_LISTED).optional()
     .describe("For an analysis of single games, such as the last ten: every game it covers. Then give no dates."),
+  checklist: checklist.optional().describe("Only together with games: which questions of the player's own checklist could have caught each mistake"),
   method: z.array(text(500)).min(1).max(8).describe("How this edition was made, with how many patterns were scanned and habits tested"),
   positions: z.array(z.object({ game: text(100), played: text(20).describe('As find_mistakes gives it, such as "30. g3"') })).max(8).default([])
     .describe("Positions for the reader to solve, from find_mistakes"),

@@ -241,6 +241,28 @@ function gamesList(all: any[]): string {
   })}</div></section>`;
 }
 
+// Which questions of the player's own checklist could have caught each mistake.
+const FEW = 5;
+function checklistPart(c: any, games: any[]): string {
+  const questions = list(c?.questions), mistakes = list(c?.mistakes), n = mistakes.length;
+  if (!questions.length || !n) return "";
+  const line = (m: any) => {
+    const g = games.find((game) => game.game === m.game);
+    return `<div class="game"><div class="row base"><span>${when(m.played, (v) => `You played <b class="red">${v}</b>. `)}${when(m.best, (v) => `Better was <b class="blue">${v}</b>.`)}</span><span class="small nowrap">${Number.isFinite(m.win_drop) ? `Cost ${Math.round(m.win_drop)}` : ""}</span></div>
+<div>${esc(m.text)}</div>${g ? `<div class="small">Against ${esc(g.opponent)}, ${longDate(g.ended_at).replace(/, \d+$/, "")}.${gameLink(g.url)}</div>` : ""}</div>`;
+  };
+  const row = (name: string, ask: string, found: any[]) => `<div class="stack g6 ruled"><div class="row base"><h3 class="h24">${name}</h3><b class="nowrap">${found.length} of ${n}</b></div>
+${ask && `<p>${ask}</p>`}<div class="track"><span class="ink" style="width:${(100 * found.length) / n}%"></span></div>
+${found.length && found.length < FEW && ask ? '<div class="small">Too few to say more about this question.</div>' : ""}
+${found.length ? `<details class="more"><summary class="tap">Show ${found.length === 1 ? "this mistake" : `these ${found.length} mistakes`}</summary>${map(found, line)}</details>` : ""}</div>`;
+  const none = mistakes.filter((m) => !list(m.letters).length);
+  return `<section class="section stack g14" id="checklist"><h2 class="h34">Your checklist</h2>
+<p class="serif s20">You made ${plural(n, "mistake")} that we checked. For each one, we looked at which of your questions could have caught it. One mistake can count for more than one question.</p>
+<div class="choices">${map(questions, (q) => row(`${esc(q.letter)}. ${esc(q.name)}`, esc(q.ask), mistakes.filter((m) => list(m.letters).includes(q.letter))))}
+${none.length ? row("None of them", "", none) : ""}</div>
+<p class="small">A mistake is a move that lowered your chance to win by 10 points or more out of 100. “Cost” is how many points. The first four moves and positions that were already lost do not count. Claude chose the questions for each mistake, so look at the moves and judge for yourself. A few games are not many, so small differences between the questions mean nothing.</p></section>`;
+}
+
 // What the owner can ask for next. The steps for each are in skill.ts.
 const DEEPER: [title: string, text: string, ask: string][] = [
   ["A longer stretch", "See your results, openings and rating over a month or more. It shows where you win and lose points. It does not tell you why.", "Analyze my games from the last three months."],
@@ -288,13 +310,14 @@ h1{font-size:38px;line-height:1.05;letter-spacing:-.015em}
 .small{font-size:14px;color:#4A4A4A}.semi{font-weight:600}.red{color:${RED}}.blue{color:${BLUE}}.s14{font-size:14px}
 .track{display:flex;height:18px;border:1px solid ${INK};background:#FFFFFF}
 .won{background:${BLUE}}.drawn{background:#A8A8A8}.lost{background:repeating-linear-gradient(135deg,${RED} 0 1.5px,#FFFFFF 1.5px 6px)}
+.ink{background:${INK}}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px}.legend i{display:inline-block;width:12px;height:12px;border:1px solid ${INK};box-sizing:border-box}
 .step{display:flex;gap:12px}.step b{flex:none;width:14px}
 .board{width:100%;max-width:440px;display:block}
 .better{display:none}.pos:has(details[open]) .better{display:inline}
 .js .pos:not(.on){display:none}html:not(.js) .js-only,.js .nojs-only{display:none}
 .buttons{display:flex;flex-wrap:wrap;gap:10px}
-details[open]{flex-basis:100%}details[open] summary{display:none}
+details[open]{flex-basis:100%}details[open] summary{display:none}.more[open] summary{display:inline-flex}.choices>:has(.more[open]){grid-column:1/-1}.game b{white-space:nowrap}.more summary{text-decoration:underline;text-underline-offset:3px}
 .btn{display:inline-flex;align-items:center;box-sizing:border-box;min-height:44px;padding:0 18px;border:1px solid ${INK};background:transparent;color:${INK};font-weight:600;list-style:none;text-decoration:none}
 .btn::-webkit-details-marker{display:none}
 .dark{background:${INK};color:#FFFFFF}
@@ -456,7 +479,7 @@ ${share.url ? `<p>Anyone with this link can read this analysis without signing i
 <div class="small">A saved analysis never changes. A new one gets the next number and is added here.</div></section>` : "";
 
   return document_(`${SHORT}, Game analysis No. ${esc(e.no)}: ${esc(lead.head)}`, [
-    header, front, two("cost", gap, how), gamesList(list(e.games)), briefs && `<section class="section cols pair briefs">${briefs}</section>`,
+    header, front, two("cost", gap, how), gamesList(list(e.games)), issues ? checklistPart(e.checklist, list(e.games)) : "", briefs && `<section class="section cols pair briefs">${briefs}</section>`,
     two("pair", checked, made), two("back", opened.length ? openings(opened) : "", rated), issues ? deeper() : "", sharing, back,
     `<script nonce="${esc(nonce)}">${SCRIPT}</script>`,
   ].filter(Boolean).join("\n"));

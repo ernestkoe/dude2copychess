@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { memorySkillFiles, SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import { z } from "zod";
 import { KINDS, PHASES, SEVERITIES, waiting } from "./analysis.ts";
+import { complete, MOST_CHECKED, questionsOf, toCheck } from "./checklist.ts";
 import type { Collector } from "./collector.ts";
 import { draft, list, MOST_LISTED, playerOf, read, save } from "./editions.ts";
 import type { Sql, Value } from "./games.ts";
@@ -370,7 +371,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
 
   server.registerTool("edition_numbers", {
     title: "Numbers for a game analysis",
-    description: "The results of the newest games, or of one period. Without dates, it takes the last 10 games and also lists them one by one, with the biggest lead and the least time left in seconds. Gives the record, openings, rating by month, what happens after a clear lead (3 pawns or more) for the player and for the opponents, and games started soon after the last one. Records are [games, won, drawn, lost].",
+    description: "The results of the newest games, or of one period. Without dates, it takes the last 10 games and also lists them one by one, with the biggest lead and the least time left in seconds. If the player has a thinking checklist, it gives that too, with the mistakes to check against it. Gives the record, openings, rating by month, what happens after a clear lead (3 pawns or more) for the player and for the opponents, and games started soon after the last one. Records are [games, won, drawn, lost].",
     inputSchema: z.object({
       ...period, from: period.from.optional(), to: period.to.optional(),
       last: z.number().int().min(1).max(MOST_LISTED).optional().describe(`How many of the newest games. ${DEFAULT_GAMES} if there are no dates. For more than ${MOST_LISTED}, use dates.`),
@@ -382,7 +383,10 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     const accounts = await accountsOf(asked);
     const s = from && to ? scope(accounts, { from, to, time_class }) : only(accounts, newest(accounts, time_class, last ?? DEFAULT_GAMES), time_class);
     const { games, cut } = load(sql, s, []);
-    return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, s), ...(!from && { games: oneByOne(s, games) }), analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
+    const listed = from ? null : oneByOne(s, games);
+    const questions = listed && listed.length <= MOST_CHECKED ? questionsOf(sql, playerOf(sql, accounts)) : null;
+    const checks = questions && { checklist: { questions, mistakes_to_check: toCheck(sql, accounts, listed!.map((g) => g.game)) } };
+    return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, s), ...(listed && { games: listed }), ...checks, analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
   });
 
   server.registerTool("explore_habits", {
@@ -441,6 +445,8 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     const listed = stories && oneByOne(s, load(sql, s, []).games).map((row): Record<string, any> => ({ ...row, text: stories.find((g) => g.game === row.game)!.text }));
     const unfound = stories?.filter((g) => !listed!.some((row) => row.game === g.game)).map((g) => g.game) ?? [];
     if (unfound.length) throw new Error(`There is no ${time_class} game "${unfound.join('", "')}". Use the games from edition_numbers.`);
+    if (edition.checklist && !listed) throw new Error("A checklist needs edition.games. Leave it out of an analysis of a period.");
+    const checked = edition.checklist && complete(edition.checklist, toCheck(sql, accounts, listed!.map((row) => row.game)));
     const dates = { from: from ?? listed!.at(-1)!.ended_at.slice(0, 10) as string, to: to ?? listed![0]!.ended_at.slice(0, 10) as string, time_class };
     if (dates.to > date) throw new Error("The period cannot end after the date of the edition.");
     const player = playerOf(sql, accounts) ?? name;
@@ -463,7 +469,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
       return { ...game(id), ...row };
     });
     const { no, repeated } = save(sql, player, accounts, date, edition, (number) => ({
-      player, no: number, date, accounts, period: dates, record, ...edition, ...rest,
+      player, no: number, date, accounts, period: dates, record, ...edition, ...rest, ...(checked && { checklist: checked }),
       lead: withGame(edition.lead), briefs: edition.briefs.map(withGame), positions,
     }));
     return answer({ saved: true, player, no, date, page: origin + editionPath(player, no), ...(repeated && { note: "This edition was saved before, so no new one was made." }) });
