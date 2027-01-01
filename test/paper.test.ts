@@ -47,9 +47,9 @@ const inOrder = (html: string, parts: string[]) => parts.reduce((from, part) => 
 
 test("a full edition", () => {
   const html = page(full()), text = words(html);
-  inOrder(text, [PAPER, "Edition No. 2", "1,200 blitz games, January to March 2025", "April 1, 2025", "Robin Doe", "600 won, 100 drawn, 500 lost, score 54%", "Work on this next", "Slow down.",
-    "Count to ten.", "About 3 points per 100 games.", "White to move", "Where the gap opens", "How we worked this out", "One game that counts: March 31, 2025.",
-    "Also costs you points", "A weaker sign", "What you do well", "Everything we checked", "Printed", "Left out", "Watching", "How this edition was made",
+  inOrder(text, [PAPER, "Edition No. 2", "1,200 blitz games, January to March 2025", "April 1, 2025", "Robin Doe", "600 won, 100 drawn, 500 lost, 54% of the points", "Work on this next", "Slow down.",
+    "Count to ten.", "About 3 points per 100 games.", "White to move", "You and your opponents", "How we worked this out", "One of your games: March 31, 2025.",
+    "This also costs you points", "We are less sure of this one", "What you do well", "Everything we checked", "In this edition", "Ruled out", "Watching", "How this edition was made",
     "Openings", "Queen’s Pawn Opening, Zukertort Variation", "Caro-Kann Defense", "Blitz rating", "Sharing", "All editions", "An older headline."]);
   assert.match(text, /Older games/);
   assert.match(text, /P Clear Faint – n/);
@@ -84,7 +84,7 @@ test("the better move is closed until asked for", () => {
 test("the smallest edition has no empty parts", () => {
   const html = page(smallest(), { issues: [{ player: "Sam", no: 1, date: "2025-04-01", headline: "Head." }] }), text = words(html);
   assert.match(text, /1 game, March 2025/);
-  for (const gone of ["Where the gap opens", "How we worked", "Try this", "One game", "Openings", "Rapid rating", "Printed", "Left out", "to move", "undefined", "null", "NaN"]) {
+  for (const gone of ["You and your opponents", "How we worked", "Try this", "One of your games", "Openings", "Rapid rating", "In this edition", "Ruled out", "to move", "undefined", "null", "NaN"]) {
     assert.ok(!text.includes(gone), gone);
   }
   assert.doesNotMatch(html, /class="section cols (cost|back)"|class="cols lead"|<h[23][^>]*><\/h[23]>/);
@@ -96,7 +96,7 @@ test("notes show without parts, but not their heading", () => {
   edition.lead.parts = [];
   const text = words(page(edition));
   assert.match(text, /A note\./);
-  assert.doesNotMatch(text, /Where the gap opens|The percentage is the score/);
+  assert.doesNotMatch(text, /You and your opponents|The percentage is the share/);
 });
 
 test("everything from an edition is escaped", () => {
@@ -181,14 +181,14 @@ test("the heading and the sentence after the better move", () => {
   }
   const sentence = (more: Record<string, unknown>) => show(more)[1]!.replace("1. d4 . ", "");
   for (const [score, said] of [
-    ["#5", "It keeps a forced mate in 5."], ["+4.40", "It keeps a lead worth 4.4 pawns."], ["-0.40", "It keeps the game level."],
-    ["-1.25", "It leaves you only 1.3 pawns behind."], ["#-3", "Even this move does not stop a forced mate in 3."],
+    ["#5", "You can still force checkmate in 5 moves."], ["+4.40", "You stay 4.4 pawns ahead."], ["-0.40", "The game stays even."],
+    ["-1.25", "You are still 1.3 pawns behind."], ["#-3", "Even this move does not stop checkmate in 3 moves."],
   ] as const) assert.ok(sentence({ score_before: score }).startsWith(said), `${score}: ${sentence({ score_before: score })}`);
   for (const [score, said] of [
-    ["#4", "still leaves you a forced mate in 4"], ["+2.00", "leaves you 2 pawns ahead"], ["+0.00", "leaves the game level"],
-    ["-7.33", "leaves you 7.3 pawns behind"], ["#-2", "forces mate in 2"],
+    ["#4", "still lets you force checkmate in 4 moves"], ["+2.00", "leaves you 2 pawns ahead"], ["+0.00", "makes the game even"],
+    ["-7.33", "leaves you 7.3 pawns behind"], ["#-2", "forces checkmate in 2 moves"],
   ] as const) assert.ok(sentence({ score_after: score }).endsWith(`After 1. e4, the reply 1... e5 ${said}.`), sentence({ score_after: score }));
-  assert.match(sentence({ played_line: "1. e4 Qh4#" }), /the reply 1\.\.\. Qh4# is mate\.$/);
+  assert.match(sentence({ played_line: "1. e4 Qh4#" }), /the reply 1\.\.\. Qh4# is checkmate\.$/);
   assert.match(sentence({ played_line: "1. e4" }), /After 1\. e4, you are 1\.5 pawns behind\.$/);
   assert.match(sentence({ fen: "4k3/8/8/8/8/8/8/4K3 b - - 0 26", played: "26... Kd7", played_line: "26... Kd7 27. Kd2 Kc6" }), /After 26\.\.\. Kd7, the reply 27\. Kd2 leaves/);
 });

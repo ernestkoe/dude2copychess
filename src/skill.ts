@@ -26,11 +26,34 @@ The point is honesty: many patterns look real and are luck. So find habits in on
 
 ## Write it well
 
-- Use plain, short words. Write to the player as "you". Use no chess engine terms without saying what they mean.
+The reader plays chess for fun. They know nothing about statistics or chess engines. They should understand every sentence the first time they read it.
+
+- Write to the player as "you". Use short, common words.
+- Say first what happens in the games. Then give the number that shows it.
+- Put one idea in a sentence. Use at most two numbers in a sentence, and say what each one counts.
+- The headline says what the player does, or what happens to them, in everyday words. If it needs the story below to make sense, write it again. Use no wordplay and no image, such as "slips", "the gap opens" or "the price of haste".
+- Say "you won 30 of 50 games" or "you got 64% of the points", not "you scored 64%".
+- Explain a chess or engine term the first time. "Clearly ahead" is "ahead by 3 pawns or more". Never print \`z\`, "pattern", "sample", "like for like" or "hold up" in the edition. Say "we checked this in your other games, and it was there too".
+- Advice is one thing that the player can do at the board.
+- Before you save, read each sentence alone. If a friend who plays chess would ask "what does that mean?", write it again. This goes for the notes, steps, checks and method too.
+
+Some examples, for a made-up player:
+
+| Hard to read | Plain |
+|---|---|
+| Haste has a price once the queens come off. | You play too fast after the queens are traded. |
+| You score 38% in queenless middlegames at under 10 seconds a move, against 51% for opponents. The gap opens in rook endings. | The queens are traded, and you start to move quickly. This happened in 80 games. You lost 48 of them. When your opponents did the same, they lost only 35 of 80. |
+| It held in the half kept aside, but not in older games. | We checked this in games we had not looked at yet, and it was there too. We did not see it in your older games, so it may be new. |
+| Respect the transition. | When the queens are traded, stop for a minute. Look for the weakest pawn before you move. |
+
+Say "usually" only if it happened in more than half of the games. Plain words must still be true.
+
+Also:
+
 - Lead with the one thing that costs the most points and that the player can change.
 - Costs are points per 100 games, where a win is 1 and a draw is half. Use \`cost_to_print\`, and say "about".
-- Say how sure you are. A habit that is clear in the older games too is firm. One that only just passed is a weaker sign.
-- A reason that you found after the test is an explanation, not a tested result. Say so.
+- Say how sure you are. If a habit is clear in the older games too, say that you are sure. If it only just passed, use the kind \`weaker sign\` and say that it may be luck.
+- If you found a reason after the test, say that it is your best guess and that you did not test it.
 - Advice is a suggestion. It is not tested.
 - Use only numbers that a tool gave you.
 
