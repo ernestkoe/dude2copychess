@@ -49,7 +49,7 @@ The Worker looks for new games more often while you play:
 
 Stockfish needs more computing time than a Worker has, so it runs somewhere else, such as in a scheduled job. The Worker hands out the games and keeps the results:
 
-- `GET /analysis?limit=20` gives the newest games that have no analysis yet, as `games`, and how many there are, as `waiting`.
+- `GET /analysis?limit=20` gives the newest games that have no analysis yet, as `games`, and how many there are in total, as `waiting`. Each game is reserved for half an hour, so several jobs can run at once without doing the same work.
 - `POST /analysis` stores the result of one game as JSON. [`src/analysis.ts`](src/analysis.ts) has the exact form. If a game cannot be analyzed, send its `account`, its `id` and a `problem`, and it is not handed out again.
 
 This path has its own key, so that the job cannot use the rest of the Worker. Make a key and set it as the secret `ANALYSIS_KEY`. Without that secret, the path is closed.

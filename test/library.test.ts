@@ -269,7 +269,12 @@ test("games wait for analysis, newest first, until a result or a problem is stor
   assert.equal(body.waiting, 3);
   assert.deepEqual(body.games.map((g: { id: string }) => g.id), ["id-3", "id-2", "id-1"]);
   assert.deepEqual(Object.keys(body.games[0]), ["account", "id", "color", "pgn"]);
-  assert.equal((await analysis(undefined, "?limit=1")).body.games.length, 1);
+  // They are now reserved. A game whose job never answers is handed out again.
+  const again = (await analysis()).body;
+  assert.deepEqual([again.waiting, again.games.length], [3, 0]);
+  later(31 * 60);
+  assert.deepEqual((await analysis(undefined, "?limit=1")).body.games.map((g: { id: string }) => g.id), ["id-3"]);
+  assert.deepEqual((await analysis(undefined, "?limit=1")).body.games.map((g: { id: string }) => g.id), ["id-2"]);
 
   assert.equal((await analysis(result(3, [mistake(4)]))).status, 200);
   assert.equal((await analysis({ account: "bob", id: "id-2", problem: "unreadable" })).status, 200);

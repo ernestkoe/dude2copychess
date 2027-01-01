@@ -24,8 +24,16 @@ export function migrateAnalysis(sql: Sql): void {
       clock INTEGER, spent INTEGER, fen TEXT NOT NULL,
       PRIMARY KEY (account, id, ply)
     );
+    CREATE TABLE IF NOT EXISTS handed_out (
+      account TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL,
+      PRIMARY KEY (account, id)
+    );
   `);
 }
+
+// A game that was handed out is not given to another job for this many seconds. If
+// its job stops early, the game is free again after that.
+const RESERVED = 30 * 60;
 
 const text = z.string().max(500);
 const mistake = z.object({
@@ -74,10 +82,14 @@ export class Analysis {
       const asked = Number(new URL(request.url).searchParams.get("limit") ?? 20);
       const limit = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), 50) : 20;
       // The newest games come first, so the backlog never holds up a game just played.
+      const now = Math.round(Date.now() / 1000);
       const games = this.sql.exec(
         `SELECT account, id, color, pgn FROM games
-         WHERE (account, id) IN (SELECT account, id ${WAITING} ORDER BY ended_at DESC LIMIT ?) ORDER BY ended_at DESC`, limit,
+         WHERE (account, id) IN (SELECT account, id ${WAITING}
+           AND NOT EXISTS (SELECT 1 FROM handed_out h WHERE h.account = g.account AND h.id = g.id AND h.at > ?)
+           ORDER BY ended_at DESC LIMIT ?) ORDER BY ended_at DESC`, now - RESERVED, limit,
       ).toArray();
+      for (const { account, id } of games) this.insert("handed_out", { account, id, at: now });
       return Response.json({ waiting: waiting(this.sql), games });
     }
     if (request.method !== "POST") return Response.json({ error: "Use GET or POST." }, { status: 405, headers: { allow: "GET, POST" } });
@@ -90,6 +102,7 @@ export class Analysis {
     }
     // A second result for a game replaces the first one.
     this.transaction(() => {
+      this.sql.exec("DELETE FROM handed_out WHERE account = ? AND id = ?", r.account, r.id);
       this.sql.exec("DELETE FROM mistakes WHERE account = ? AND id = ?", r.account, r.id);
       const { errors, ...row } = "errors" in r ? r : { ...r, errors: [] };
       this.insert("analyses", { ...row, analyzed_at: Math.round(Date.now() / 1000) });
