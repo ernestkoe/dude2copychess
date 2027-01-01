@@ -35,7 +35,7 @@ function game(p: Puzzle, n: number): string {
   const theirs = turn === "b", mine = !theirs, at = Number(no), from = at + (theirs ? 1 : 0), side = mine ? "Black" : "White";
   const told = [
     p.mate_in !== null ? `This forces checkmate in ${p.mate_in}.` : p.score !== null && p.score >= 1 ? `${side} is ahead by about ${Math.round(p.score)} ${Math.round(p.score) === 1 ? "pawn" : "pawns"} after this move.` : "This is clearly the best move.",
-    p.also_wins && `${numbered(from, mine, p.also_wins)} also wins, but it takes longer.`,
+    p.also_wins && `${numbered(from, mine, p.also_wins)} ${p.mate_in !== null ? "also wins, but it takes longer" : "is also good, but not as strong"}.`,
   ].filter(Boolean).join(" ");
   const ends = p.rest ? `Checkmate follows. The main line is ${p.rest}.` : "";
   const moves = p.san.map((move, i) => {
