@@ -67,7 +67,7 @@ export async function gate(request: Request, signedIn: boolean, library: () => D
   }
   // A browser names the site that a form is on, so other sites cannot send these.
   if (writes && request.headers.get("origin") !== url.origin) {
-    return message(request, 403, "Not allowed", "Use the button on the edition's own page.");
+    return message(request, 403, "Not allowed", "Use the button on the page of the analysis.");
   }
   if (route.name === "missing") return notFound(request);
   try {
@@ -89,7 +89,7 @@ export function serve(sql: Sql, request: Request, route: Route): Response {
     return respond(request, 200, (nonce) => paperPage({ edition, issues: null, share: null, nonce }));
   }
   const which = route.name === "latest" ? latestEdition(sql) : route;
-  if (!which) return message(request, 200, "No edition yet", 'Ask an agent that is connected to the MCP server to "make a new edition".');
+  if (!which) return message(request, 200, "No game analysis yet", 'Ask an agent that is connected to the MCP server to "analyze my last ten games".');
   const { player, no } = which;
   const back = () => respond(request, 303, null, { location: `${editionPath(player, no)}#sharing` });
   if (route.name === "unshare") {

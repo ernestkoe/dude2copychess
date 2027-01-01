@@ -4,7 +4,9 @@
 import { moveSquares } from "./habits.ts";
 import { PIECES } from "./pieces.ts";
 
-export const PAPER = "ChessPost"; // the only place in src/ with the name
+// The only place in src/ with the name of the product.
+export const PAPER = "Agentic Chess Kit";
+export const SHORT = "ACK";
 
 export interface View {
   edition: Record<string, any>; // the saved body, parsed
@@ -42,6 +44,13 @@ const longDate = (value: unknown): string => { const t = day(value); return t ? 
 function periodText(period: any): string {
   const a = day(period?.from), b = day(period?.to);
   if (!a || !b) return "";
+  // Whole months are named. Other periods get their days.
+  const whole = a.d === 1 && new Date(Date.UTC(b.y, b.m + 1, 0)).getUTCDate() === b.d;
+  if (!whole) {
+    if (a.y !== b.y) return `${longDate(period.from)} to ${longDate(period.to)}`;
+    if (a.m !== b.m) return `${MONTHS[a.m]} ${a.d} to ${longDate(period.to)}`;
+    return a.d === b.d ? longDate(period.to) : `${MONTHS[a.m]} ${a.d} to ${b.d}, ${b.y}`;
+  }
   if (a.y !== b.y) return `${MONTHS[a.m]} ${a.y} to ${MONTHS[b.m]} ${b.y}`;
   return a.m === b.m ? `${MONTHS[b.m]} ${b.y}` : `${MONTHS[a.m]} to ${MONTHS[b.m]} ${b.y}`;
 }
@@ -149,8 +158,8 @@ ${total > 1 ? '<button type="button" class="btn next js-only">Next position</but
 // --- The checks, openings and ratings
 
 const VERDICTS: Record<string, [title: string, intro: string]> = {
-  printed: ["In this edition", "We saw these clearly in the games used to check."],
-  watching: ["Watching", "These may be real, but our check could not confirm them. We will look again in the next edition."],
+  printed: ["Confirmed", "We saw these clearly in the games used to check."],
+  watching: ["Watching", "These may be real, but our check could not confirm them. We will look again in the next analysis."],
   "left out": ["Ruled out", "These looked like habits at first. They were luck, or had another cause."],
 };
 
@@ -216,6 +225,33 @@ ${map(months, (m) => `<g><title>${name(m.at)}: ${esc(m.rating)}</title><circle c
 <div class="small">Each account has its own line, because ratings on different accounts and sites don't compare.</div></div>`;
 }
 
+// --- The games one by one, and the ways to go further back
+
+const time = (s: unknown): string => (typeof s === "number" && Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, "0")}` : "");
+const RESULTS: Record<string, string> = { win: '<b class="blue">Won</b>', loss: '<b class="red">Lost</b>', draw: "<b>Drew</b>" };
+
+function gamesList(all: any[]): string {
+  if (!all.length) return "";
+  return `<section class="section stack g14"><h2 class="h34">The games</h2>
+<div>${map(all, (g) => {
+    const facts = [g.color === "white" ? "You had White" : g.color === "black" ? "You had Black" : "", when(g.opening, () => esc(tidy(String(g.opening)))),
+      when(time(g.least_time_left), (t) => `Least time left: ${t}`), when(g.rating, (r) => `Your rating after: ${r}`)].filter(Boolean);
+    return `<div class="game"><div class="row base"><span>${RESULTS[g.result] ?? ""} <span class="semi">against ${esc(g.opponent)}</span></span><span class="small nowrap">${longDate(g.ended_at).replace(/, \d+$/, "")}</span></div>
+<div>${esc(g.text)}</div><div class="small">${facts.join(". ")}.${gameLink(g.url)}</div></div>`;
+  })}</div></section>`;
+}
+
+// What the owner can ask for next. The steps for each are in skill.ts.
+const DEEPER: [title: string, text: string, ask: string][] = [
+  ["A longer stretch", "See your results, openings and rating over a month or more. It shows where you win and lose points. It does not tell you why.", "Analyze my games from the last three months."],
+  ["Your habits", "Find out what you do again and again. We check each habit in games that we had not looked at yet, so that luck does not fool you. This needs at least 40 games. It takes longer, and there is more to read.", "Look for habits in my last six months."],
+  ["Old or new", "See if a habit is new, or if you have had it for years. This is the longest one.", "Look for habits in my last six months, and compare them with my older games."],
+  ["One question", "Ask about one thing, such as an opening, a color or the clock. You get a short answer, and nothing is saved.", "How do I do with Black against 1. e4?"],
+];
+const deeper = (): string => `<section class="section stack g14" id="deeper"><h2 class="h34">Go deeper</h2>
+<p class="serif s20">A few games show what happened. Only many games can show a habit. To go further back, ask Claude one of these.</p>
+<div class="choices">${map(DEEPER, ([title, text, ask]) => `<div class="stack g8 ruled"><h3 class="h24">${title}</h3><p>${text}</p><p><b>Ask: </b><i>${ask}</i></p></div>`)}</div></section>`;
+
 // --- The page
 
 const STYLE = `
@@ -227,7 +263,7 @@ button,input{font:inherit}button,summary{cursor:pointer}
 button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid ${INK};outline-offset:3px}
 [hidden]{display:none!important}
 .page{max-width:1200px;margin:0 auto;padding:24px clamp(16px,4vw,40px) 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
-.masthead{text-align:center;font-weight:800;font-size:clamp(52px,10vw,112px);line-height:1;letter-spacing:-.035em;padding-bottom:14px}
+.masthead{text-align:center;font-weight:800;font-size:clamp(32px,10vw,112px);line-height:1;letter-spacing:-.035em;padding-bottom:14px}
 .dateline{border-top:1px solid ${INK};border-bottom:4px double ${INK};padding:8px 0;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 24px;font-size:14px}
 .who{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:center;justify-content:space-between;padding:18px 0;border-bottom:1px solid ${INK}}
 .name{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}
@@ -271,6 +307,8 @@ details[open]{flex-basis:100%}details[open] summary{display:none}
 .toggle button[aria-pressed=true]{background:${INK};color:#FFFFFF}
 .scale{position:relative;height:9px;border-bottom:1px solid #8A8A8A}.scale div{height:9px}
 .scale i{position:absolute;left:calc(50% - 2px);top:-4px;width:2px;height:17px;background:${INK};border:solid #F2F2F1;border-width:0 1px}
+.game{border-top:1px solid ${INK};padding:12px 0;display:flex;flex-direction:column;gap:4px}.game a{white-space:nowrap}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px 32px}
 .now{flex:none;font-weight:700;font-size:30px;line-height:1}
 .chart{width:100%;display:block;overflow:visible;font-size:14px}
 .issue{display:flex;flex-wrap:wrap;gap:2px 20px;align-items:baseline;border-top:1px solid ${INK};padding:14px 12px;text-decoration:none}
@@ -328,11 +366,11 @@ ${body}
 </html>
 `;
 
-export const messagePage = (title: string, text: string): string => document_(`${PAPER}, ${esc(title)}`,
+export const messagePage = (title: string, text: string): string => document_(`${SHORT}, ${esc(title)}`,
   `<header><div class="masthead">${PAPER}</div><div class="dateline"></div></header>
 <main class="stack g14"><h1>${esc(title)}</h1><p class="serif story">${esc(text)}</p></main>`);
 
-const KICKERS: Record<string, string> = { weakness: "This also costs you points", "weaker sign": "We are less sure of this one", strength: "What you do well" };
+const KICKERS: Record<string, string> = { weakness: "This also costs you points", "weaker sign": "We are less sure of this one", strength: "What you do well", note: "Also in these games" };
 
 export function paperPage({ edition: e, issues, share, nonce }: View): string {
   const lead = e.lead ?? {}, path = editionPath(String(e.player ?? ""), Number(e.no));
@@ -343,7 +381,7 @@ export function paperPage({ edition: e, issues, share, nonce }: View): string {
   const latest = Math.max(0, ...list(issues).filter((i) => i.player === e.player).map((i) => i.no));
   const games = isRecord(e.record) ? e.record : null;
   const dateline = [
-    `<b>Edition No. ${esc(e.no)}</b>`,
+    `<b>Game analysis No. ${esc(e.no)}</b>`,
     games && `<span>${[`${count(games[0])} ${esc(e.period?.time_class)}`.trim() + (games[0] === 1 ? " game" : " games"), periodText(e.period)].filter(Boolean).join(", ")}</span>`,
     when(longDate(e.date), (d) => `<span>${d}</span>`),
   ].filter(Boolean).join("");
@@ -352,7 +390,7 @@ export function paperPage({ edition: e, issues, share, nonce }: View): string {
 <div class="masthead">${PAPER}</div>
 <div class="dateline">${dateline}</div>
 <div class="who"><div class="name"><h1>${esc(e.player)}</h1>${games ? `<span>${count(games[1])} won, ${count(games[2])} drawn, ${count(games[3])} lost, ${percent(games)} of the points</span>` : ""}</div>
-${issues ? `<div class="buttons">${latest > e.no ? `<a class="btn" href="${esc(editionPath(String(e.player), latest))}">Go to the latest edition</a>` : ""}${share ? '<a class="tap" href="#sharing">Share</a>' : ""}<a class="tap" href="#editions">All editions</a></div>` : ""}</div>
+${issues ? `<div class="buttons">${latest > e.no ? `<a class="btn" href="${esc(editionPath(String(e.player), latest))}">Go to the latest analysis</a>` : ""}${share ? '<a class="tap" href="#sharing">Share</a>' : ""}<a class="tap" href="#editions">All analyses</a></div>` : ""}</div>
 </header>`;
 
   const front = `<section class="cols${positions.length ? " lead" : ""}">
@@ -388,36 +426,38 @@ ${advice(k.advice, "serif s19")}
 ${k.example ? `<p class="s14">${example(k.example)}</p>` : ""}
 </div>`);
 
+  const others = e.checks_period && periodText(e.checks_period);
+  const checkedIn = others ? `This part is not only about the games above. It uses all your games from ${esc(others)}. ` : "";
   const checked = checks.length ? `<div class="stack g26"><div><h2 class="h34">Everything we checked</h2>
-<p class="small">We searched half of your games for habits. Then we used the other half to check if the habits were really there. “Clear” means we saw it, and luck alone would show that only about 1 time in 20. “Faint” means we saw a little of it, and it could be luck. “No” means we did not see it.</p></div>
+<p class="small">${checkedIn}We searched half of ${checkedIn ? "those" : "your"} games for habits. Then we used the other half to check if the habits were really there. “Clear” means we saw it, and luck alone would show that only about 1 time in 20. “Faint” means we saw a little of it, and it could be luck. “No” means we did not see it.</p></div>
 ${checkGroup(checks, "printed")}${checkGroup(checks, "left out")}</div>` : "";
   const watched = checkGroup(checks, "watching");
   const made = watched || method.length ? `<div class="stack g26">${watched}
-${method.length ? `<div class="stack g14"><h2 class="h34">How this edition was made</h2>${numbered(method)}</div>` : ""}</div>` : "";
+${method.length ? `<div class="stack g14"><h2 class="h34">How this analysis was made</h2>${numbered(method)}</div>` : ""}</div>` : "";
 
   const section = (cls: string, html: string) => (html ? `<section class="section cols ${cls}">${html}</section>` : "");
   // The columns sit side by side only when there are two.
   const two = (cls: string, a: string, b: string) => section(a && b ? cls : "", a + b);
 
   const sharing = share ? `<section class="section stack g14" id="sharing"><h2 class="h34">Sharing</h2>
-${share.url ? `<p>Anyone with this link can read this edition without signing in.</p>
-<label for="link" class="semi">Link to this edition</label>
+${share.url ? `<p>Anyone with this link can read this analysis without signing in.</p>
+<label for="link" class="semi">Link to this analysis</label>
 <div class="buttons"><input class="link" id="link" type="text" readonly value="${esc(share.url)}"><button type="button" class="btn dark js-only" data-copy>Copy link</button></div>
 <form method="post" action="${esc(path)}/unshare"><button class="btn">Switch the link off</button></form>`
-    : `<p>Only you can see this edition.</p>
+    : `<p>Only you can see this analysis.</p>
 <form method="post" action="${esc(path)}/share"><button class="btn dark">Make a share link</button></form>`}
-<p class="small">It shows your usernames, ratings and mistakes. Your other editions stay private.</p></section>` : "";
+<p class="small">It shows your usernames, ratings and mistakes. Your other analyses stay private.</p></section>` : "";
 
-  const back = issues ? `<section class="section stack g14" id="editions"><h2 class="h34">All editions</h2>
+  const back = issues ? `<section class="section stack g14" id="editions"><h2 class="h34">All analyses</h2>
 <div>${map(list(issues), (i) => {
     const here = i.player === e.player && i.no === e.no;
     return `<a class="issue" href="${esc(editionPath(String(i.player), i.no))}"${here ? ' aria-current="page"' : ""}><b>No. ${esc(i.no)}</b>${players.size > 1 ? `<span>${esc(i.player)}</span>` : ""}<span>${longDate(i.date)}</span><span class="headline">${esc(i.headline)}</span><u>${here ? "You are reading it" : "Open"}</u></a>`;
   })}</div>
-<div class="small">A saved edition never changes. A new one gets the next number and is added here.</div></section>` : "";
+<div class="small">A saved analysis never changes. A new one gets the next number and is added here.</div></section>` : "";
 
-  return document_(`${PAPER}, Edition No. ${esc(e.no)}: ${esc(lead.head)}`, [
-    header, front, two("cost", gap, how), briefs && `<section class="section cols pair briefs">${briefs}</section>`,
-    two("pair", checked, made), two("back", opened.length ? openings(opened) : "", rated), sharing, back,
+  return document_(`${SHORT}, Game analysis No. ${esc(e.no)}: ${esc(lead.head)}`, [
+    header, front, two("cost", gap, how), gamesList(list(e.games)), briefs && `<section class="section cols pair briefs">${briefs}</section>`,
+    two("pair", checked, made), two("back", opened.length ? openings(opened) : "", rated), issues ? deeper() : "", sharing, back,
     `<script nonce="${esc(nonce)}">${SCRIPT}</script>`,
   ].filter(Boolean).join("\n"));
 }

@@ -133,6 +133,43 @@ test("editions get the next number, are filled in, and cannot be changed", async
   assert.match(await tool("read_editions", { no: 9 }), /no edition 9/);
 });
 
+test("without dates, an analysis covers the last ten games, one by one", async () => {
+  const n = await tool("edition_numbers");
+  assert.equal(n.record[0], 10);
+  assert.deepEqual(n.games.map((g: any) => g.game), Array.from({ length: 10 }, (_, i) => idOf(120 - i)));
+  assert.equal(n.games_not_analyzed_yet, 1);
+  assert.equal(n.games[0].least_time_left, undefined); // not analyzed yet
+  // Game 117 is a game as Black: 4 pawns ahead on move 3, and even on move 4.
+  const { biggest_lead, lead_gone_on_move, least_time_left, opponent_least_time_left } = n.games[3];
+  assert.deepEqual([biggest_lead, lead_gone_on_move, least_time_left, opponent_least_time_left], [{ move: 3, pawns: 4 }, 4, 855, 855]);
+  assert.equal(n.games[1].biggest_lead, null);
+  assert.equal((await tool("edition_numbers", { last: 3 })).record[0], 3);
+  assert.equal((await tool("edition_numbers", PERIOD)).games, undefined);
+  assert.match(await tool("edition_numbers", { ...PERIOD, last: 3 }), /not both/);
+  assert.match(await tool("edition_numbers", { from: PERIOD.from }), /Give both/);
+});
+
+test("an analysis of the last games is saved with each game and without checks", async () => {
+  const { games } = await tool("edition_numbers");
+  const written = { lead: { head: "Ten games.", text: "Text.", confidence: "May be luck." }, briefs: [{ kind: "note", head: "N", text: "t", confidence: "c" }], method: ["M."],
+    games: games.map((g: any) => ({ game: g.game, text: `Story of ${g.game}.` })), checks_period: { from: "2026-07-01", to: "2026-12-31" } };
+  assert.match(await tool("save_edition", { ...PERIOD, date: "2027-01-08", edition: written }), /Give either/);
+  assert.match(await tool("save_edition", { date: "2027-01-08", edition: { ...written, games: undefined } }), /Give either/);
+  assert.match(await tool("save_edition", { date: "2027-01-08", edition: { ...written, games: [...written.games, { game: "nope", text: "x" }] } }), /no rapid game "nope"/);
+  const { no } = await tool("save_edition", { date: "2027-01-08", edition: written });
+  const saved = await tool("read_editions", { no });
+  assert.deepEqual([saved.record[0], saved.period, saved.checks, saved.openings, saved.ratings], [10, { from: "2026-10-26", to: "2026-10-28", time_class: "rapid" }, [], [], []]);
+  assert.deepEqual([saved.games.length, saved.games[0].text, saved.games[0].opponent], [10, `Story of ${idOf(120)}.`, "rival"]);
+});
+
+test("losing on time leaves no time, and a forced mate is a lead", async () => {
+  insert("games", { account: "bob", id: "blitz-1", url: null, month: "2026-10", ended_at: START, color: "white", result: "loss", ending: "timeout", opponent: "rival", rating: 1000, opponent_rating: 1000,
+    time_class: "blitz", time_control: "900+0", rated: 1, rules: "chess", eco: null, opening: null, moves: 1, pgn: "x" });
+  insert("analyses", { account: "bob", id: "blitz-1", analyzed_at: 1, pgn: '[White "x"]\n\n1. e4 { [%clk 0:00:03.2] } { [%eval #3] } 1... e5 { [%clk 0:00:09.9] } { [%eval 0.2] } 0-1' });
+  const [game] = (await tool("edition_numbers", { time_class: "blitz" })).games;
+  assert.deepEqual([game.biggest_lead, game.lead_gone_on_move, game.least_time_left, game.opponent_least_time_left], [{ move: 1, pawns: "forced mate" }, 1, 0, 9]);
+});
+
 test("the steps are there as a skill and as a tool, and say the same", async () => {
   const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} } };
   const call = async (method: string, params: object = {}) => {
@@ -150,7 +187,7 @@ test("the steps are there as a skill and as a tool, and say the same", async () 
   const text = (await call("resources/read", { uri: skill.uri })).result.contents[0].text;
   assert.equal(Buffer.byteLength(text), skill.resources[0].size);
   const guide = await tool("edition_guide");
-  assert.ok(text.endsWith(guide) && guide.startsWith("# Make an edition"));
+  assert.ok(text.endsWith(guide) && guide.startsWith("# Make a game analysis"));
   // Every tool that the steps name must exist.
   const names = (await rpc("tools/list", {})).result.tools.map((t: any) => t.name);
   for (const [, name] of guide.matchAll(/`((?:read|edition|explore|test|save|find|get)_\w+)`/g)) assert.ok(names.includes(name), name);

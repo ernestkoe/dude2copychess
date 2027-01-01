@@ -6,7 +6,7 @@ import { memorySkillFiles, SkillCatalog } from "@modelcontextprotocol/server/ext
 import { z } from "zod";
 import { KINDS, PHASES, SEVERITIES, waiting } from "./analysis.ts";
 import type { Collector } from "./collector.ts";
-import { draft, list, playerOf, read, save } from "./editions.ts";
+import { draft, list, MOST_LISTED, playerOf, read, save } from "./editions.ts";
 import type { Sql, Value } from "./games.ts";
 import { explore, leads, load, restarts, test, unknown } from "./habits.ts";
 import { editionPath } from "./paper.ts";
@@ -17,7 +17,7 @@ const INSTRUCTIONS = `Chess games that the owner played on chess.com, collected 
 Start with summarize_games or find_games, then read chosen games with get_games.
 Stockfish analyzes each game soon after it ends, and older games a few at a time. To find habits worth fixing, start with
 summarize_mistakes, look at examples with find_mistakes, and read whole games with get_analysis.
-To make an edition, a chess report, a player profile or advice on what to work on next, load the skill
+To make a game analysis, which these tools call an edition, a chess report, a player profile or advice on what to work on next, load the skill
 skill://make-edition/SKILL.md, or call edition_guide, and follow it. Saved editions are in read_editions.
 "win", "loss", "color" and "rating" are always from the side of the owner's account.
 All times are UTC. For a day in the owner's time zone, pass times with an offset.`;
@@ -123,6 +123,7 @@ const period = {
   to: day.describe("Last day, such as 2026-12-31"),
   time_class: z.enum(["bullet", "blitz", "rapid"]).default("rapid"),
 };
+const DEFAULT_GAMES = 10;
 type Period = { accounts?: string[] | undefined; from: string; to: string; time_class: "bullet" | "blitz" | "rapid" };
 
 let skills: Promise<SkillCatalog> | undefined;
@@ -318,12 +319,27 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     if (!asked) return ready(undefined);
     return [...new Set((await Promise.all(asked.map(ready))).flat())].sort();
   };
-  const scope = (accounts: string[], { from, to, time_class }: Omit<Period, "accounts">) => {
+  type Scope = ReturnType<typeof where>;
+  // Exactly these games, in place of a period.
+  const only = (accounts: string[], ids: string[], time_class: Period["time_class"]): Scope => {
+    const { clause, values } = where({ time_class }, accounts);
+    return { clause: `${clause} AND id IN (${ids.map(() => "?")})`, values: [...values, ...ids] };
+  };
+  const COUNTS = "rules = 'chess' AND result <> 'aborted'";
+  const newest = (accounts: string[], time_class: Period["time_class"], n: number): string[] => {
+    const { clause, values } = where({ time_class }, accounts);
+    return sql.exec(`SELECT id FROM games ${clause} AND ${COUNTS} ORDER BY ended_at DESC, id LIMIT ?`, ...values, n).toArray().map((r) => r.id);
+  };
+  // The games one by one, newest first, with what the analysis says about each.
+  const oneByOne = ({ clause, values }: Scope, games: ReturnType<typeof load>["games"]) => sql.exec(
+    `SELECT id AS game, url, ended_at, color, result, ending, opponent, opponent_rating, rating, opening, moves FROM games ${clause} AND ${COUNTS} ORDER BY ended_at DESC, id`, ...values,
+  ).toArray().map((row) => ({ ...row, ended_at: iso(row.ended_at), ...games.find((g) => g.id === row.game)?.story }) as Record<string, any>);
+  const scope = (accounts: string[], { from, to, time_class }: Omit<Period, "accounts">): Scope => {
     if (from > to) throw new Error(`"from" (${from}) is after "to" (${to}).`);
     return where({ from, to, time_class }, accounts);
   };
   // Only the games of this period count here, unlike in backlog.
-  const missing = ({ clause, values }: ReturnType<typeof scope>) => {
+  const missing = ({ clause, values }: Scope) => {
     const n: number = sql.exec(`SELECT count(*) AS n FROM (SELECT * FROM games ${clause} AND rules = 'chess' AND result <> 'aborted' AND moves > 0) g
       WHERE NOT EXISTS (SELECT 1 FROM analyses a WHERE a.account = g.account AND a.id = g.id AND a.pgn IS NOT NULL)`, ...values).toArray()[0]!.n;
     return n > 0 ? { games_not_analyzed_yet: n } : {};
@@ -331,9 +347,8 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
   const cutNote = (cut: boolean) => (cut ? { only_newest_games_used: true } : {});
 
   // The part of an edition that needs no judgment.
-  const numbers = (accounts: string[], dates: Omit<Period, "accounts">) => {
-    const { clause, values } = scope(accounts, dates);
-    const from = `FROM games ${clause} AND rules = 'chess' AND result <> 'aborted'`;
+  const numbers = (accounts: string[], { clause, values }: Scope) => {
+    const from = `FROM games ${clause} AND ${COUNTS}`;
     const counts = "count(*) AS n, coalesce(sum(result = 'win'), 0) AS w, coalesce(sum(result = 'draw'), 0) AS d, coalesce(sum(result = 'loss'), 0) AS l";
     const four = (r: Record<string, any>) => [r.n, r.w, r.d, r.l];
     const openings = sql.exec(`SELECT opening, color, ${counts} ${from} AND opening IS NOT NULL GROUP BY 1, 2 HAVING count(*) >= 8 ORDER BY n DESC LIMIT 16`, ...values).toArray();
@@ -347,21 +362,27 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
   };
 
   server.registerTool("edition_guide", {
-    title: "How to make an edition",
-    description: "Read this first when someone asks for an edition, a chess report, a player profile, or what to work on next. Gives the steps, the rules and what the numbers mean. Not needed if you have loaded the make-edition skill.",
+    title: "How to make a game analysis",
+    description: "Read this first when someone asks for a game analysis, an edition, a chess report, a player profile, or what to work on next. Gives the choices, the steps, the rules and what the numbers mean. Not needed if you have loaded the make-edition skill.",
     inputSchema: z.object({}),
     annotations: READ_ONLY,
   }, async () => answer(SKILL.replace(/^---[^]*?---\s*/, "")));
 
   server.registerTool("edition_numbers", {
-    title: "Numbers for an edition",
-    description: "The results of one period: record, openings, rating by month, what happens after a clear lead (3 pawns or more) for the player and for the opponents, and games started soon after the last one. Records are [games, won, drawn, lost].",
-    inputSchema: z.object(period),
+    title: "Numbers for a game analysis",
+    description: "The results of the newest games, or of one period. Without dates, it takes the last 10 games and also lists them one by one, with the biggest lead and the least time left in seconds. Gives the record, openings, rating by month, what happens after a clear lead (3 pawns or more) for the player and for the opponents, and games started soon after the last one. Records are [games, won, drawn, lost].",
+    inputSchema: z.object({
+      ...period, from: period.from.optional(), to: period.to.optional(),
+      last: z.number().int().min(1).max(MOST_LISTED).optional().describe(`How many of the newest games. ${DEFAULT_GAMES} if there are no dates. For more than ${MOST_LISTED}, use dates.`),
+    }),
     annotations: READ_ONLY,
-  }, async ({ accounts: asked, ...dates }) => {
+  }, async ({ accounts: asked, last, from, to, time_class }) => {
+    if (!from !== !to) throw new Error("Give both from and to, or neither.");
+    if (last && from) throw new Error("Give last or dates, not both.");
     const accounts = await accountsOf(asked);
-    const s = scope(accounts, dates), { games, cut } = load(sql, s, []);
-    return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, dates), analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
+    const s = from && to ? scope(accounts, { from, to, time_class }) : only(accounts, newest(accounts, time_class, last ?? DEFAULT_GAMES), time_class);
+    const { games, cut } = load(sql, s, []);
+    return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, s), ...(!from && { games: oneByOne(s, games) }), analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
   });
 
   server.registerTool("explore_habits", {
@@ -403,21 +424,30 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
   });
 
   server.registerTool("save_edition", {
-    title: "Save an edition",
-    description: "Saves a finished edition for good, and gives it the next number. It cannot be changed or deleted afterwards, so call this once, when the text is final. The record, openings, ratings and positions are added from the stored games. Follow edition_guide first.",
+    title: "Save a game analysis",
+    description: "Saves a finished game analysis (an edition) for good, and gives it the next number. Give either edition.games or the dates from and to. It cannot be changed or deleted afterwards, so call this once, when the text is final. The record, openings, ratings and positions are added from the stored games. Follow edition_guide first.",
     inputSchema: z.object({
-      ...period,
+      ...period, from: period.from.optional(), to: period.to.optional(),
       player: z.string().trim().min(1).max(60).optional().describe("The player's name. Needed only for their first edition."),
       date: day.optional().describe("The date on the edition. Leave out for today (UTC)."),
       edition: draft,
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, async ({ accounts: asked, player: name, date = new Date().toISOString().slice(0, 10), edition, ...dates }) => {
-    if (dates.to > date) throw new Error("The period cannot end after the date of the edition.");
+  }, async ({ accounts: asked, player: name, date = new Date().toISOString().slice(0, 10), edition, from, to, time_class }) => {
+    const stories = edition.games;
+    if (stories ? from || to : !from || !to) throw new Error("Give either edition.games, or both from and to.");
     const accounts = await accountsOf(asked);
+    const s = stories ? only(accounts, [...new Set(stories.map((g) => g.game))], time_class) : scope(accounts, { from: from!, to: to!, time_class });
+    const listed = stories && oneByOne(s, load(sql, s, []).games).map((row): Record<string, any> => ({ ...row, text: stories.find((g) => g.game === row.game)!.text }));
+    const unfound = stories?.filter((g) => !listed!.some((row) => row.game === g.game)).map((g) => g.game) ?? [];
+    if (unfound.length) throw new Error(`There is no ${time_class} game "${unfound.join('", "')}". Use the games from edition_numbers.`);
+    const dates = { from: from ?? listed!.at(-1)!.ended_at.slice(0, 10) as string, to: to ?? listed![0]!.ended_at.slice(0, 10) as string, time_class };
+    if (dates.to > date) throw new Error("The period cannot end after the date of the edition.");
     const player = playerOf(sql, accounts) ?? name;
     if (!player) throw new Error("This is the player's first edition, so give their name as player.");
-    const { record, ...rest } = numbers(accounts, dates);
+    const { record, ...all } = numbers(accounts, s);
+    // Openings and ratings by month say nothing about a few games. The list has both for each game.
+    const rest = listed ? { openings: [], ratings: [], games: listed } : all;
     if (record[0] === 0) throw new Error("There are no games in this period.");
     const marks = accounts.map(() => "?");
     const game = (id: string) => {

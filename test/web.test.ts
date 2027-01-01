@@ -42,7 +42,7 @@ const noNonce = (html: string) => html.replace(/nonce="[^"]*"/g, "");
 test("with no edition yet, the page says how to make one", async () => {
   const res = await owner("/paper");
   assert.equal(res.status, 200);
-  assert.match(await res.text(), /make a new edition/);
+  assert.match(await res.text(), /analyze my last ten games/);
 });
 
 test("the owner reads the edition saved last, and any other by its address", async () => {
