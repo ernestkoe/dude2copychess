@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import type { Sql, Value } from "./games.ts";
+import { clocksAt } from "./habits.ts";
 import type { Ideas } from "./ideas.ts";
 
 const fen = z.string().max(100).regex(/^[1-8pnbrqkPNBRQK/]+ [wb] \S+ \S+ \d+ \d+$/);
@@ -17,7 +18,8 @@ export const puzzle = z.object({
 
 // `idea` and `why` come from the analysis that the puzzle is saved with, if it explains the puzzle.
 export interface Puzzle extends z.infer<typeof puzzle> {
-  id: string; game: string; url: string | null; fen: string; played: string; played_line: string; idea?: string; why?: string;
+  id: string; game: string; url: string | null; fen: string; played: string; played_line: string;
+  clock?: { you: number; opponent: number; spent: number }; idea?: string; why?: string;
 }
 
 const MOST = 30;
@@ -25,9 +27,13 @@ const MOST = 30;
 // The puzzles from the games that a query on "games" picks, with the biggest mistakes first.
 export function puzzlesOf(sql: Sql, games: { clause: string; values: Value[] }): Puzzle[] {
   return sql.exec(
-    `SELECT g.id AS game, g.url, m.ply, m.played, m.played_line, m.fen, m.puzzle FROM (SELECT account, id, url FROM games ${games.clause}) g
+    `SELECT g.account, g.time_control, g.id AS game, g.url, m.ply, m.played, m.played_line, m.fen, m.puzzle FROM (SELECT account, id, url, time_control FROM games ${games.clause}) g
      JOIN mistakes m ON m.account = g.account AND m.id = g.id WHERE m.mine = 1 AND m.puzzle IS NOT NULL ORDER BY m.win_drop DESC, g.id, m.ply LIMIT ${MOST}`, ...games.values,
-  ).toArray().map(({ ply, puzzle: made, ...row }) => ({ id: `${row.game}-${ply}`, ...row, ...JSON.parse(made) }) as Puzzle);
+  ).toArray().map(({ account, time_control, ply, puzzle: made, ...row }) => {
+    const pgn: string | undefined = sql.exec("SELECT pgn FROM analyses WHERE account = ? AND id = ?", account, row.game).toArray()[0]?.pgn;
+    const clock = pgn && clocksAt(pgn, String(time_control), ply, row.played);
+    return { id: `${row.game}-${ply}`, ...row, ...JSON.parse(made), ...(clock && { clock }) } as Puzzle;
+  });
 }
 
 const numbered = (at: number, black: boolean, move: string): string => `${at}${black ? "..." : "."} ${move}`;

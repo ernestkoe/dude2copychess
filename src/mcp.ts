@@ -389,7 +389,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     const listed = from ? null : oneByOne(s, games);
     const questions = listed && listed.length <= MOST_CHECKED ? questionsOf(sql, playerOf(sql, accounts)) : null;
     const checks = questions && { checklist: { questions, mistakes_to_check: toCheck(sql, accounts, listed!.map((g) => g.game)) } };
-    const puzzles = puzzlesOf(sql, s).map(({ id, url, line, san, before, score, ...p }) => ({ puzzle: id, ...p, answer: san }));
+    const puzzles = puzzlesOf(sql, s).map(({ id, url, line, san, before, score, clock, ...p }) => ({ puzzle: id, ...p, answer: san }));
     const explained = puzzles.length > 0 && { ideas: ideasOf(sql, playerOf(sql, accounts)), puzzles_to_explain: puzzles };
     return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, s), ...(listed && { games: listed }), ...checks, ...explained, analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
   });

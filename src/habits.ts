@@ -172,6 +172,16 @@ function plies(pgn: string, base: number, bonus: number): Ply[] {
   return list;
 }
 
+// Both clocks when the player has to move, and the time that the player then took, in seconds.
+export function clocksAt(pgn: string, control: string, ply: number, played: string): { you: number; opponent: number; spent: number } | null {
+  const [base = 0, bonus = 0] = control.split("+").map(Number);
+  if (!(base > 0)) return null;
+  const list = plies(pgn, base, bonus), now = list[ply - 1], tenths = (n: number) => Math.round(n * 10) / 10;
+  // A move without a clock is not in the list, and would put the others in the wrong place.
+  if (!now || now.san !== played.split(" ").at(-1)) return null;
+  return { you: tenths(list[ply - 3]?.clock ?? base), opponent: tenths(list[ply - 2]?.clock ?? base), spent: tenths(now.spent) };
+}
+
 function movesOf(list: Ply[], white: boolean, base: number, habits?: string[]): { moves: Move[]; castled: boolean } {
   const moves: Move[] = [];
   // These two take most of the time, so they are left out when nothing needs them.
