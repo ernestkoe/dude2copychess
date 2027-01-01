@@ -96,13 +96,16 @@ test("habits are found in one half and tested on the other", async () => {
   // The knight is lost in some positions and not in others that are like them, or it is left out with a reason.
   assert.ok(["printed", "left out"].includes(results[1].verdict));
   assert.equal(results[2].expect, "strength");
-  assert.match(await tool("test_habits", { ...PERIOD, habits: [{ habit: "nonsense" }] }), /no habit "nonsense"/);
+  assert.match(await tool("test_habits", { ...PERIOD, habits: [{ habit: "nonsense" }, { habit: "as white" }, { habit: "as white & odd" }] }), /fits "nonsense", "as white & odd"\. /);
+  // Every name can be tested, also those of habits that do not stand out.
+  assert.ok(found.names.includes("as white") && found.names.every((n: string) => !n.includes(" & ")));
+  assert.equal((await tool("test_habits", { ...PERIOD, habits: found.names.slice(0, 12).map((habit: string) => ({ habit })) })).results.length, Math.min(12, found.names.length));
   assert.match(await tool("test_habits", { ...PERIOD, habits: [{ habit: "as white" }], older_from: "2026-01-01", older_to: "2026-10-05" }), /must end before/);
 });
 
 const edition = (head = "You give back won games.") => ({
   lead: { head, text: "Text.", confidence: "Firm.", parts: [{ title: "All", you: [40, 0, 0, 40], opponents: [120, 104, 0, 16] }], example: { game: idOf(3), text: "You were ahead." } },
-  checks: [{ title: "Leads", verdict: "printed", first_half: 3, kept_aside: 4, note: "Lead story." }],
+  checks: [{ title: "Leads", habit: "clear leads given back", verdict: "printed", first_half: 3, kept_aside: 4, note: "Lead story." }],
   method: ["Half and half."], positions: [{ game: idOf(1), played: "3. Ng5" }],
 });
 

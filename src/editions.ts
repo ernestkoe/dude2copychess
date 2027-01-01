@@ -39,7 +39,8 @@ export const draft = z.object({
     example: example.optional(),
   })).max(5).default([]),
   checks: z.array(z.object({
-    title: text(100), verdict: z.enum(["printed", "watching", "left out"]),
+    title: text(100), habit: text(200).optional().describe("The exact name from test_habits, so that the next edition can test it again"),
+    verdict: z.enum(["printed", "watching", "left out"]),
     first_half: strength, kept_aside: strength, older_games: strength.default(null), note: text(500),
   })).min(1).max(15).describe("Every habit that was tested, with the z values from test_habits"),
   method: z.array(text(500)).min(1).max(8).describe("How this edition was made, with how many patterns were scanned and habits tested"),
