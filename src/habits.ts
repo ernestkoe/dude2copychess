@@ -8,10 +8,17 @@ export type Half = "first_half" | "kept_aside" | "all";
 type Counts = [games: number, won: number, drawn: number, lost: number];
 interface Move { mine: boolean; loss: number; tags: string[]; no: number; san: string; like: number }
 interface Ahead { slipChance: number | null }
+// What an agent needs to retell one game. Moves are move numbers, times are seconds.
+export interface Story {
+  biggest_lead: { move: number; pawns: number | "forced mate" } | null; // only a clear one
+  lead_gone_on_move: number | null;
+  least_time_left: number | null; opponent_least_time_left: number | null;
+}
 export interface Played {
   key: string; id: string; ended_at: number; seconds: number; half: Half; score: number; expected: number; ending: string | null;
   tags: string[]; moves: Move[];
   me: Ahead | null; opponent: Ahead | null; // who was clearly ahead, and the chance to win once that lead was gone
+  story: Story;
   onTime: number; // the chance to win that was lost on time. Below zero if the opponent lost on time.
 }
 
@@ -223,6 +230,20 @@ function ahead(list: Ply[], sign: number): Ahead | null {
   return { slipChance: gone < 0 ? null : chance(score[gone]!) };
 }
 
+// A lead counts as gone at half a pawn or less, as in ahead().
+function storyOf(list: Ply[], white: boolean, lostOnTime: "me" | "opponent" | null): Story {
+  const sign = white ? 1 : -1, score = list.map((p) => (p.score === null ? null : p.score * sign)), move = (i: number) => (i >> 1) + 1;
+  let best = -1;
+  score.forEach((s, i) => { if (s !== null && s >= AHEAD && (best < 0 || s > score[best]!)) best = i; });
+  const first = score.findIndex((s) => s !== null && s >= AHEAD), gone = first < 0 ? -1 : score.findIndex((s, i) => i > first && s !== null && s <= SLIPPED);
+  const least = (side: number, flagged: boolean) => { const clocks = list.filter((_, i) => i % 2 === side).map((p) => p.clock); return flagged ? 0 : clocks.length ? Math.floor(Math.min(...clocks)) : null; };
+  return {
+    biggest_lead: best < 0 ? null : { move: move(best), pawns: score[best]! >= 100 ? "forced mate" : round(score[best]!) },
+    lead_gone_on_move: gone < 0 ? null : move(gone),
+    least_time_left: least(white ? 0 : 1, lostOnTime === "me"), opponent_least_time_left: least(white ? 1 : 0, lostOnTime === "opponent"),
+  };
+}
+
 export interface Scope { clause: string; values: Value[] }
 
 // Reads the newest analyzed games in the scope. Only the moves that fit one of the
@@ -250,6 +271,7 @@ export function load(sql: Sql, scope: Scope, habits: string[] | "explore"): { ga
       key: `${r.account} ${r.id}`, id: r.id, ended_at: r.ended_at, half, ending: r.ending, seconds: list.reduce((sum, p) => sum + p.spent, 0),
       score: r.result === "win" ? 1 : r.result === "draw" ? 0.5 : 0, expected: 1 / (1 + 10 ** (gap / 400)),
       tags, moves, me: ahead(list, sign), opponent: ahead(list, -sign),
+      story: storyOf(list, white, r.ending !== "timeout" ? null : r.result === "loss" ? "me" : r.result === "win" ? "opponent" : null),
       onTime: r.ending !== "timeout" ? 0 : r.result === "loss" ? finalChance : r.result === "win" ? finalChance - 1 : 0,
     });
   }

@@ -47,16 +47,16 @@ const inOrder = (html: string, parts: string[]) => parts.reduce((from, part) => 
 
 test("a full edition", () => {
   const html = page(full()), text = words(html);
-  inOrder(text, [PAPER, "Edition No. 2", "1,200 blitz games, January to March 2025", "April 1, 2025", "Robin Doe", "600 won, 100 drawn, 500 lost, 54% of the points", "Work on this next", "Slow down.",
+  inOrder(text, [PAPER, "Game analysis No. 2", "1,200 blitz games, January to March 2025", "April 1, 2025", "Robin Doe", "600 won, 100 drawn, 500 lost, 54% of the points", "Work on this next", "Slow down.",
     "Count to ten.", "About 3 points per 100 games.", "White to move", "You and your opponents", "How we worked this out", "One of your games: March 31, 2025.",
-    "This also costs you points", "We are less sure of this one", "What you do well", "Everything we checked", "In this edition", "Ruled out", "Watching", "How this edition was made",
-    "Openings", "Queen’s Pawn Opening, Zukertort Variation", "Caro-Kann Defense", "Blitz rating", "Sharing", "All editions", "An older headline."]);
+    "This also costs you points", "We are less sure of this one", "What you do well", "Everything we checked", "Confirmed", "Ruled out", "Watching", "How this analysis was made",
+    "Openings", "Queen’s Pawn Opening, Zukertort Variation", "Caro-Kann Defense", "Blitz rating", "Go deeper", "Look for habits in my last six months.", "Sharing", "All analyses", "An older headline."]);
   assert.match(text, /Older games/);
   assert.match(text, /P Clear Faint – n/);
   assert.match(text, /W No No Clear n/);
   assert.doesNotMatch(text, /undefined|null|NaN|After ten moves/);
   assert.doesNotMatch(html, /undefined|NaN/);
-  assert.match(html, /<title>ChessPost, Edition No. 2: Slow down.<\/title>/);
+  assert.match(html, /<title>ACK, Game analysis No. 2: Slow down.<\/title>/);
   assert.match(html, /<html lang="en">/);
   assert.match(html, /name="robots" content="noindex, nofollow"/);
   assert.match(html, /name="viewport"/);
@@ -81,14 +81,29 @@ test("the better move is closed until asked for", () => {
   assert.equal(html.match(/>Next position</g)!.length, 2);
 });
 
+test("an analysis of single games lists them, with its exact dates", () => {
+  const game = { game: "g1", url: "https://www.chess.com/game/live/1", ended_at: "2025-03-31T23:30:00Z", color: "black", result: "loss", opponent: "rival", rating: 990, opening: "Caro Kann Defense", least_time_left: 9, text: "You ran out of time." };
+  const few = { ...full(), period: { from: "2025-03-29", to: "2025-03-31", time_class: "rapid" }, record: [2, 1, 1, 0], checks_period: { from: "2024-10-01", to: "2025-03-31" }, openings: [], ratings: [],
+    games: [game, { ...game, result: "draw", color: "white", url: "javascript:alert(1)", least_time_left: null, opening: null, rating: null }], briefs: [{ kind: "note", head: "H", text: "t", confidence: "c" }] };
+  const text = words(page(few));
+  inOrder(text, ["2 rapid games, March 29 to 31, 2025", "The games", "Lost against rival March 31", "You ran out of time.", "You had Black. Caro-Kann Defense. Least time left: 0:09. Your rating after: 990. Open the game",
+    "Drew against rival", "You had White.", "Also in these games", "It uses all your games from October 2024 to March 2025.", "We searched half of those games"]);
+  assert.doesNotMatch(text, /undefined|null|NaN|Openings|Rapid rating/);
+  assert.ok(!page(few).includes("javascript:"));
+  for (const [from, to, dates] of [["2025-01-30", "2025-02-02", "January 30 to February 2, 2025"], ["2024-12-30", "2025-01-02", "December 30, 2024 to January 2, 2025"], ["2025-01-02", "2025-01-02", "January 2, 2025"]]) {
+    assert.ok(words(page({ ...few, period: { from, to, time_class: "rapid" } })).includes(`2 rapid games, ${dates} `), dates);
+  }
+  assert.doesNotMatch(words(page(full())), /The games |It uses all your games/);
+});
+
 test("the smallest edition has no empty parts", () => {
   const html = page(smallest(), { issues: [{ player: "Sam", no: 1, date: "2025-04-01", headline: "Head." }] }), text = words(html);
   assert.match(text, /1 game, March 2025/);
-  for (const gone of ["You and your opponents", "How we worked", "Try this", "One of your games", "Openings", "Rapid rating", "In this edition", "Ruled out", "to move", "undefined", "null", "NaN"]) {
+  for (const gone of ["You and your opponents", "How we worked", "Try this", "One of your games", "Openings", "Rapid rating", "Confirmed", "Ruled out", "to move", "undefined", "null", "NaN"]) {
     assert.ok(!text.includes(gone), gone);
   }
   assert.doesNotMatch(html, /class="section cols (cost|back)"|class="cols lead"|<h[23][^>]*><\/h[23]>/);
-  assert.match(words(page({ player: "Sam", no: 1 })), /Edition No. 1/);
+  assert.match(words(page({ player: "Sam", no: 1 })), /Game analysis No. 1/);
 });
 
 test("notes show without parts, but not their heading", () => {
@@ -128,22 +143,22 @@ test("only links to chess.com are written", () => {
 test("the owner's page and the shared page", () => {
   const shared = page(full(), { issues: null, share: null });
   assert.ok(!shared.includes("/paper") && !shared.includes("An older headline") && !shared.includes("<form"));
-  assert.doesNotMatch(words(shared), /All editions|Sharing|share link/);
+  assert.doesNotMatch(words(shared), /All analyses|Sharing|share link|Go deeper/);
 
-  const off = page(full()), note = "It shows your usernames, ratings and mistakes. Your other editions stay private.";
+  const off = page(full()), note = "It shows your usernames, ratings and mistakes. Your other analyses stay private.";
   assert.match(off, /<form method="post" action="\/paper\/Robin%20Doe\/2\/share">/);
-  assert.ok(words(off).includes("Only you can see this edition.") && words(off).includes("Make a share link") && words(off).includes(note));
+  assert.ok(words(off).includes("Only you can see this analysis.") && words(off).includes("Make a share link") && words(off).includes(note));
 
   const url = "https://example.test/s/abc";
   const on = page(full(), { share: { url } });
   assert.match(on, /action="\/paper\/Robin%20Doe\/2\/unshare"/);
   assert.match(on, /<label for="link"[^]*id="link" type="text" readonly value="https:\/\/example\.test\/s\/abc"/);
   assert.match(on, /js-only" data-copy>Copy link/);
-  assert.ok(words(on).includes("Anyone with this link can read this edition without signing in.") && words(on).includes("Switch the link off") && words(on).includes(note));
+  assert.ok(words(on).includes("Anyone with this link can read this analysis without signing in.") && words(on).includes("Switch the link off") && words(on).includes(note));
 
   assert.doesNotMatch(words(off), /Go to the latest|Robin Doe No\./);
   const old = page({ ...full(), no: 1 }, { issues: [...issues, { player: "Sam", no: 1, date: "2025-01-01", headline: "x" }] });
-  assert.match(old, /href="\/paper\/Robin%20Doe\/2">Go to the latest edition/);
+  assert.match(old, /href="\/paper\/Robin%20Doe\/2">Go to the latest analysis/);
   assert.match(old, /<span>Sam<\/span>/);
 });
 
@@ -199,11 +214,11 @@ test("the time zone of the machine makes no difference", () => {
   if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
   assert.equal(new Set(pages).size, 1);
   const text = words(page({ ...full(), date: "2025-01-01", period: { from: "2024-11-01", to: "2025-01-01", time_class: "rapid" } }));
-  assert.match(text, /November 2024 to January 2025 January 1, 2025/);
+  assert.match(text, /November 1, 2024 to January 1, 2025 January 1, 2025/);
 });
 
 test("the message page", () => {
   const html = messagePage("Not found", "There is nothing here.");
-  assert.match(words(html), /ChessPost Not found There is nothing here\./);
+  assert.match(words(html), /Agentic Chess Kit Not found There is nothing here\./);
   assert.doesNotMatch(html, /<script|\/paper/);
 });

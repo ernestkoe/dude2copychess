@@ -1,17 +1,17 @@
-# Dude2CopyChess
+# Agentic Chess Kit (ACK)
 
 A Cloudflare Worker that does two things with chess.com's public API:
 
 - It collects your games by itself, and lets AI agents find and read them over [MCP](https://modelcontextprotocol.io).
 - It passes the API through to any client that has your access key, with no user-agent filter.
 
-It runs on Cloudflare's free plan. It is not affiliated with chess.com.
+It runs on Cloudflare's free plan. It is not affiliated with chess.com. The repository and the Worker keep their first name, `dude2copychess`, so that addresses do not change.
 
 ## Use it
 
 Replace `YOUR-WORKER` with the address that Cloudflare gives you when you deploy.
 
-Each request for games must have your access key in a header: `Authorization: Bearer KEY`. A plain browser link cannot send a header, so it does not work. The pages with your editions work differently: see [Read your editions](#read-your-editions). The examples read the key from the file that you make in [Set up](#set-up).
+Each request for games must have your access key in a header: `Authorization: Bearer KEY`. A plain browser link cannot send a header, so it does not work. The pages with your analyses work differently: see [Read your analyses](#read-your-analyses). The examples read the key from the file that you make in [Set up](#set-up).
 
     AUTH="Authorization: Bearer $(cat ~/.dude2copychess-key)"
 
@@ -37,34 +37,41 @@ The MCP server is at `https://YOUR-WORKER/mcp`. These tools only read:
 | `summarize_mistakes` | Counts those moves by phase, kind, opening, time left and more |
 | `collection_status` | Shows how many games are stored and analyzed, and when chess.com was last checked |
 
-### Let AI agents make editions
+### Let AI agents analyze your games
 
-An edition is a numbered report about a player's recent games: what to work on next, what goes well, and what was checked and did not hold up. Ask an agent that is connected to the MCP server to "make a new edition". It needs games with [Stockfish analysis](#add-stockfish-analysis), and at least 40 of them.
+A game analysis is a numbered report about a player's games, saved as a page. The tools call it an edition. Ask an agent that is connected to the MCP server to "analyze my last ten games". It needs games with [Stockfish analysis](#add-stockfish-analysis).
+
+Without other instructions, an analysis covers the last ten games. They show what happened, but ten games cannot show a habit. To go deeper, ask for one of these:
+
+- **A longer stretch**, such as the last three months: results, openings and rating.
+- **Habits**, over at least 40 games: what you do again and again, with a test that guards against luck.
+- **Old or new**: the same, compared with your older games.
+- **One question**, such as how you do with Black against 1. e4. Nothing is saved.
 
 The steps are a [skill](https://modelcontextprotocol.io/extensions/skills/overview) that the MCP server gives to apps that load skills from connectors. Other agents get the same text from the tool `edition_guide`. The text is in [`src/skill.ts`](src/skill.ts).
 
 | Tool | What it does |
 | --- | --- |
-| `edition_guide` | Gives the steps |
-| `edition_numbers` | Gives the results, openings and ratings of a period, and what happens after a clear lead |
+| `edition_guide` | Gives the choices and the steps |
+| `edition_numbers` | Gives the results of the last ten games one by one, or of a period with its openings and ratings, and what happens after a clear lead |
 | `explore_habits` | Looks for habits in one half of the games |
 | `test_habits` | Tests them on the other half, and says which ones hold up |
-| `save_edition` | Saves an edition under the next number |
-| `read_editions` | Lists the editions, or gives one in full |
+| `save_edition` | Saves an analysis under the next number |
+| `read_editions` | Lists the saved analyses, or gives one in full |
 
 Many patterns in a few hundred games are luck. So a habit is found in one half of the games and tested on the other. The split uses only the game's id. [`src/habits.ts`](src/habits.ts) has the rules.
 
-`save_edition` is the only tool that writes. It adds an edition, and no tool can change or delete one.
+`save_edition` is the only tool that writes. It adds an analysis, and no tool can change or delete one.
 
-### Read your editions
+### Read your analyses
 
-`https://YOUR-WORKER/paper` shows the edition that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each edition's own address. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
+`https://YOUR-WORKER/paper` shows the analysis that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each one's own address. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
 
-### Share an edition
+### Share an analysis
 
-On an edition's page, **Make a share link** gives a secret address, `https://YOUR-WORKER/s/TOKEN`. Anyone with the link can read that one edition without signing in, and nothing else.
+On the page of an analysis, **Make a share link** gives a secret address, `https://YOUR-WORKER/s/TOKEN`. Anyone with the link can read that one analysis without signing in, and nothing else.
 
-A shared edition shows your usernames, ratings and mistakes. The link works until you press **Switch the link off**. A new link then has a new address, and the old one stays dead. No MCP tool can make or show a link.
+A shared analysis shows your usernames, ratings and mistakes. The link works until you press **Switch the link off**. A new link then has a new address, and the old one stays dead. No MCP tool can make or show a link.
 
 ### Connect an agent
 
@@ -114,6 +121,7 @@ Any path under `/pub/` works as it does on `api.chess.com`. There are two change
 - chess.com blocks for about a minute after a burst of month requests. The Worker then answers 429. Wait a minute and try again.
 - chess.com says that its data can be 12 hours old. Recent games usually show much sooner.
 - Finished months are cached for a day.
+- Cloudflare's free plan reads at most 5 million database rows a day, counted from midnight UTC. With 2,000 games, the regular checks use about 1.2 million of them, and an analysis far less than 100,000. If the limit is reached, the tools, the pages and the collecting stop until midnight UTC.
 
 ## Set up
 
@@ -170,7 +178,7 @@ If you let Access guard the whole Worker, a scheduled job cannot sign in. Add an
 1. In **Zero Trust**, add a self-hosted Access application for the address of your Worker with the path `paper`. Allow only your own email address. If Access guards the whole Worker, this is already done.
 2. If Access guards the whole Worker, people with a share link cannot sign in. Add an Access application for the path `s` with a **Bypass** policy for everyone. Do this for shared links only.
 
-The Bypass is safe because the Worker checks the token itself. Under `/s/` it gives out only the edition that a token belongs to. Everything else stays behind the sign-in or the key.
+The Bypass is safe because the Worker checks the token itself. Under `/s/` it gives out only the analysis that a token belongs to. Everything else stays behind the sign-in or the key.
 
 The chess pieces on the page are from Chess Merida by Armando Hernandez Marroquin. They are freeware, and not under the MIT license.
 

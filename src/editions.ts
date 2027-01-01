@@ -23,6 +23,9 @@ const record = z.array(z.number().int().min(0)).length(4)
   .describe("[games, won, drawn, lost]");
 const example = z.object({ game: text(100).describe("Game id"), text: text(600).describe("What happened, in one to three sentences") });
 const strength = z.number().nullable();
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use 2026-12-31");
+// Each id is a value in a query, and a Durable Object allows 100 of them.
+export const MOST_LISTED = 50;
 
 export const draft = z.object({
   lead: z.object({
@@ -37,7 +40,7 @@ export const draft = z.object({
     example: example.optional(),
   }),
   briefs: z.array(z.object({
-    kind: z.enum(["weakness", "weaker sign", "strength"]),
+    kind: z.enum(["weakness", "weaker sign", "strength", "note"]).describe("note: something that happened in these games, with no claim that it is a habit"),
     head: text(120), text: text(900), confidence: text(500), advice: text(500).optional(),
     bars: z.array(z.object({ label: text(60), record })).max(3).default([]),
     example: example.optional(),
@@ -46,7 +49,10 @@ export const draft = z.object({
     title: text(100), habit: text(200).optional().describe("The exact name from test_habits, so that the next edition can test it again"),
     verdict: z.enum(["printed", "watching", "left out"]),
     first_half: strength, kept_aside: strength, older_games: strength.default(null), note: text(500),
-  })).min(1).max(15).describe("Every habit that was tested, with the z values from test_habits"),
+  })).max(15).default([]).describe("Every habit that was tested, with the z values from test_habits. Leave out if none was tested."),
+  checks_period: z.object({ from: day, to: day }).optional().describe("The dates that test_habits used, if they are not the dates of the analysis"),
+  games: z.array(z.object({ game: text(100).describe("Game id"), text: text(300).describe("What happened in this game, in one or two short sentences") })).min(1).max(MOST_LISTED).optional()
+    .describe("For an analysis of single games, such as the last ten: every game it covers. Then give no dates."),
   method: z.array(text(500)).min(1).max(8).describe("How this edition was made, with how many patterns were scanned and habits tested"),
   positions: z.array(z.object({ game: text(100), played: text(20).describe('As find_mistakes gives it, such as "30. g3"') })).max(8).default([])
     .describe("Positions for the reader to solve, from find_mistakes"),

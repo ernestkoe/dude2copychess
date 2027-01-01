@@ -1,21 +1,47 @@
-// How an agent makes an edition. It is served as a skill, for apps that load skills
+// How an agent makes a game analysis. It is served as a skill, for apps that load skills
 // from a connector, and through the edition_guide tool for all others.
 
 export const SKILL = `---
 name: make-edition
-description: Make a new edition of a chess player's paper, a saved report on their recent games that finds habits, tests them on games kept aside, and prints only what holds up. Use when someone asks for an edition, a chess report, a player profile, or what to work on next.
+description: Make a game analysis (an edition) of a chess player's recent games and save it as a page. It covers the last ten games, or goes deeper into older games to find habits and test them. Use when someone asks for a game analysis, an edition, a chess report, a player profile, or what to work on next.
 ---
 
-# Make an edition
+# Make a game analysis
 
-An edition is a dated, numbered report about one player. A player is a person with one or more accounts. A saved edition never changes. The next one gets the next number.
+A game analysis is a dated, numbered report about one player. The tools call it an edition. A player is a person with one or more accounts. A saved analysis never changes. The next one gets the next number.
+
+## Choose how far back to go
+
+If the person does not say, take the last ten games. Do not ask first. When you are done, offer the deeper choices in plain words, and name the one that fits what you saw.
+
+| Choice | What it covers | What it can tell | What it costs the person |
+|---|---|---|---|
+| Last ten games (the default) | The ten newest games | What happened in each game, and which moments decided them. It cannot show a habit. | The quickest, and a short read |
+| A longer stretch | Any dates, such as three months | Results, openings and rating over time. It shows where points are won and lost, but not why. | Also quick |
+| Habits | The last six months, or other dates with at least 40 games. 200 or more is better. | What the player does again and again, tested so that luck does not fool them | Slower, and a longer read |
+| Old or new | Habits, and all older games to compare with | If a habit is new, or has been there for years | The slowest |
+| One question | One opening, color, opponent or kind of mistake | A direct answer. Use \`summarize_games\`, \`summarize_mistakes\` and \`find_mistakes\`, and save nothing. | The quickest |
+
+Reading many games uses up a daily limit of the server. One deep analysis uses only a small part of it, but call each tool once and do not repeat a search with slightly different dates.
+
+## The last ten games
+
+1. **Get the games.** Call \`edition_numbers\` without dates. It lists the ten games, with the biggest lead and the least time left in each. If the person wants another number, give \`last\`. If \`games_not_analyzed_yet\` is there, say how many games are missing, or wait.
+2. **Read them all** with \`get_analysis\`, five at a time. Find positions for the reader with \`find_mistakes\`.
+3. **Check the known habits.** Call \`read_editions\` without a number for the list, and read the newest one that has checks. If there is one, call \`test_habits\` one time with its \`habit\` names, on the last six months. Do not search for new habits. If there is none, or there are under 40 games in that time, leave out \`checks\`.
+4. **Write what happened.** The lead is what these games had in common, or the moment that decided most points. Ten games are too few to show a habit, so never call something in them a habit, a trend or an improvement, and give no cost. Say in \`confidence\` that these are only ten games and that it may be luck. You may add what the last six months show, if \`test_habits\` gave \`printed\`. Use the kind \`note\` for briefs.
+5. **Write one or two short sentences for each game** in \`games\`. Say what decided it.
+6. **Save it** with \`save_edition\`, with \`games\` and without dates. If you have checks, put the dates of the six months in \`checks_period\`. Say in \`method\` which games it covers and that you did not look for new habits.
+7. **Show it.** Give the person the result in your reply, and the address in \`page\`. Then offer the deeper choices.
+
+For a longer stretch, do the same with dates, and leave out \`games\`.
+
+## Habits
 
 The point is honesty: many patterns look real and are luck. So find habits in one half of the games, write your guesses down, and only then test them on the other half.
 
-## Steps
-
-1. **Look at the last edition.** Call \`read_editions\` without a number for the list, then with the newest number. Note what was printed and what was on the watch list. Test these again.
-2. **Choose the games.** Use one time class, normally rapid, and the period the person asks for. Without one, use the last six months. Call \`edition_numbers\`. Under 40 games, stop and say that there are too few. If \`games_not_analyzed_yet\` is there, say how many games are missing, or wait.
+1. **Look at the last analysis with checks.** Call \`read_editions\` without a number for the list, then with the newest number. Note what was printed and what was on the watch list. Test these again.
+2. **Choose the games.** Use one time class, normally rapid, and the period the person asks for. Without one, use the last six months. Call \`edition_numbers\` with those dates. Under 40 games, stop and say that there are too few. If \`games_not_analyzed_yet\` is there, say how many games are missing, or wait.
 3. **Explore the first half.** Call \`explore_habits\`. It sees only half of the games. Choose at most 7 habits that the player could do something about, and that are not the same thing twice. Look for what is special about this player.
 4. **Say your guesses before you test.** Tell the person the list, and whether each is a weakness or a strength. Add the habits from step 1. \`habit\` in the old edition's checks is the exact name. Where it is missing, find the name that fits the title in \`names\` from \`explore_habits\`. At most 12 in all.
 5. **Test once.** Call \`test_habits\` one time with the full list. Give an older period to compare with, if there are older games. Do not add habits after you have seen the answer, and do not test again with other dates.
