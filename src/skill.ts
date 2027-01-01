@@ -30,10 +30,11 @@ Reading many games uses up a daily limit of the server. One deep analysis uses o
 2. **Read them all** with \`get_analysis\`, five at a time. Find positions for the reader with \`find_mistakes\` and \`puzzles: true\`, so that each has one clearly best move. If there are too few, leave \`puzzles\` out.
 3. **Check the known habits.** Call \`read_editions\` without a number for the list, and read the newest one that has checks. If there is one, call \`test_habits\` one time with its \`habit\` names, on the last six months. Do not search for new habits. If there is none, or there are under 40 games in that time, leave out \`checks\`.
 4. **Go through the checklist**, if \`edition_numbers\` gives one. See "The checklist" below.
-5. **Write what happened.** The lead is what these games had in common, or the moment that decided most points. Ten games are too few to show a habit, so never call something in them a habit, a trend or an improvement, and give no cost. Say in \`confidence\` that these are only ten games and that it may be luck. You may add what the last six months show, if \`test_habits\` gave \`printed\`. Use the kind \`note\` for briefs.
-6. **Write one or two short sentences for each game** in \`games\`. Say what decided it.
-7. **Save it** with \`save_edition\`, with \`games\` and without dates. If you have checks, put the dates of the six months in \`checks_period\`. Say in \`method\` which games it covers and that you did not look for new habits.
-8. **Show it.** Give the person the result in your reply, and the address in \`page\`. Then offer the deeper choices.
+5. **Explain the puzzles**, if \`edition_numbers\` gives \`puzzles_to_explain\`. See "The ideas behind the puzzles" below.
+6. **Write what happened.** The lead is what these games had in common, or the moment that decided most points. Ten games are too few to show a habit, so never call something in them a habit, a trend or an improvement, and give no cost. Say in \`confidence\` that these are only ten games and that it may be luck. You may add what the last six months show, if \`test_habits\` gave \`printed\`. Use the kind \`note\` for briefs.
+7. **Write one or two short sentences for each game** in \`games\`. Say what decided it.
+8. **Save it** with \`save_edition\`, with \`games\` and without dates. If you have checks, put the dates of the six months in \`checks_period\`. Say in \`method\` which games it covers and that you did not look for new habits.
+9. **Show it.** Give the person the result in your reply, and the address in \`page\`. Then offer the deeper choices.
 
 For a longer stretch, do the same with dates, and leave out \`games\`.
 
@@ -49,6 +50,16 @@ Some players have a short list of questions that they ask before each move. An a
 
 These are counts of mistakes, not grades. A letter with few mistakes does not show that the player asks that question well.
 
+## The ideas behind the puzzles
+
+A puzzle is one of the player's mistakes where a single move was clearly best. The idea behind it matters more than the move, because it also works in other games. \`edition_numbers\` gives \`puzzles_to_explain\`, with the biggest mistakes first, and the \`ideas\` to choose from. Put your answers in \`puzzle_ideas\`. If there are many puzzles, explain the first ten.
+
+1. **Read the puzzle.** Look at the position in \`fen\`, the opponent's move in \`last\`, the \`answer\`, and \`played_line\`, which shows what happens after the move that was played. Ask what the opponent threatens.
+2. **Choose one idea**: the question that would have found the answer at the board. Use one from \`ideas\` if it fits, because puzzles are grouped by idea. Add one to \`new_ideas\` only if none fits. Its question must be useful in other games too.
+3. **Say why the answer works here** in \`why\`, in 2 to 5 short, plain sentences. Name the pieces and squares. If it helps, say what went wrong with the move that was played.
+4. **Check every claim** against the position and the lines. Claims such as "the only legal move", "nothing guards it" and "checkmate next" are easy to get wrong. Use a chess program if you have one. If you cannot show that something is true, leave it out.
+5. **If no idea is clear, leave the puzzle out.** It is still saved, without an idea.
+
 ## Habits
 
 The point is honesty: many patterns look real and are luck. So find habits in one half of the games, write your guesses down, and only then test them on the other half.
@@ -60,7 +71,7 @@ The point is honesty: many patterns look real and are luck. So find habits in on
 5. **Test once.** Call \`test_habits\` one time with the full list. Give an older period to compare with, if there are older games. Do not add habits after you have seen the answer, and do not test again with other dates.
 6. **Follow the verdicts.** \`printed\` held up. \`watching\` did not hold up clearly, but may be real. \`left out\` was luck, or has another explanation. If nothing is \`printed\`, the lead story says that nothing held up. Do not fill the space.
 7. **Read two or three of the example games** with \`get_analysis\`, so that you describe what really happened. Find positions for the reader with \`find_mistakes\` and \`puzzles: true\`, so that each has one clearly best move. If there are too few, leave \`puzzles\` out.
-8. **Write it** and call \`save_edition\` once. Give each check its exact \`habit\` name. The tool adds the record, openings, ratings, positions and puzzles itself. The page offers the puzzles as a file for Chessable.
+8. **Write it** and call \`save_edition\` once. Explain the puzzles too, as in "The ideas behind the puzzles". Give each check its exact \`habit\` name. The tool adds the record, openings, ratings, positions and puzzles itself. The page offers the puzzles as a file for Chessable.
 9. **Show it.** Give the person the edition in your reply, and the address in \`page\` that \`save_edition\` gave. There they can read it as a newspaper after signing in, and share it.
 
 ## Write it well

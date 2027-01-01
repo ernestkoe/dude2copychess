@@ -3,6 +3,8 @@
 
 import { z } from "zod";
 import type { Sql, Value } from "./games.ts";
+import { clocksAt } from "./habits.ts";
+import type { Ideas } from "./ideas.ts";
 
 const fen = z.string().max(100).regex(/^[1-8pnbrqkPNBRQK/]+ [wb] \S+ \S+ \d+ \d+$/);
 const san = z.string().max(10).regex(/^[A-Za-z0-9+#=-]+$/);
@@ -14,28 +16,38 @@ export const puzzle = z.object({
   also_wins: san.nullable(), mate_in: z.number().int().nullable(), score: z.number().nullable(), rest: notes.nullable(),
 }).refine((p) => p.line.length === p.san.length, "line and san must have the same moves");
 
-export interface Puzzle extends z.infer<typeof puzzle> { id: string; game: string; url: string | null; fen: string; played: string }
+// `idea` and `why` come from the analysis that the puzzle is saved with, if it explains the puzzle.
+export interface Puzzle extends z.infer<typeof puzzle> {
+  id: string; game: string; url: string | null; fen: string; played: string; played_line: string;
+  clock?: { you: number; opponent: number; spent: number }; idea?: string; why?: string;
+}
 
 const MOST = 30;
 
 // The puzzles from the games that a query on "games" picks, with the biggest mistakes first.
 export function puzzlesOf(sql: Sql, games: { clause: string; values: Value[] }): Puzzle[] {
   return sql.exec(
-    `SELECT g.id AS game, g.url, m.ply, m.played, m.fen, m.puzzle FROM (SELECT account, id, url FROM games ${games.clause}) g
+    `SELECT g.account, g.time_control, g.id AS game, g.url, m.ply, m.played, m.played_line, m.fen, m.puzzle FROM (SELECT account, id, url, time_control FROM games ${games.clause}) g
      JOIN mistakes m ON m.account = g.account AND m.id = g.id WHERE m.mine = 1 AND m.puzzle IS NOT NULL ORDER BY m.win_drop DESC, g.id, m.ply LIMIT ${MOST}`, ...games.values,
-  ).toArray().map(({ ply, puzzle: made, ...row }) => ({ id: `${row.game}-${ply}`, ...row, ...JSON.parse(made) }) as Puzzle);
+  ).toArray().map(({ account, time_control, ply, puzzle: made, ...row }) => {
+    const pgn: string | undefined = sql.exec("SELECT pgn FROM analyses WHERE account = ? AND id = ?", account, row.game).toArray()[0]?.pgn;
+    const clock = pgn && clocksAt(pgn, String(time_control), ply, row.played);
+    return { id: `${row.game}-${ply}`, ...row, ...JSON.parse(made), ...(clock && { clock }) } as Puzzle;
+  });
 }
 
 const numbered = (at: number, black: boolean, move: string): string => `${at}${black ? "..." : "."} ${move}`;
 
 // One game per puzzle, in the form that Chessable's guide asks for: comments only in { }, and no side lines.
-function game(p: Puzzle, n: number): string {
+function game(p: Puzzle, n: number, ideas: Ideas): string {
   const [, turn, , , , no] = p.before.split(" ");
   // The opponent moves first. After a move by Black, the number goes up.
   const theirs = turn === "b", mine = !theirs, at = Number(no), from = at + (theirs ? 1 : 0), side = mine ? "Black" : "White";
   const told = [
     p.mate_in !== null ? `This forces checkmate in ${p.mate_in}.` : p.score !== null && p.score >= 1 ? `${side} is ahead by about ${Math.round(p.score)} ${Math.round(p.score) === 1 ? "pawn" : "pawns"} after this move.` : "This is clearly the best move.",
     p.also_wins && `${numbered(from, mine, p.also_wins)} ${p.mate_in !== null ? "also wins, but it takes longer" : "is also good, but not as strong"}.`,
+    p.idea && ideas[p.idea] && `The idea: ${ideas[p.idea]!.name}. ${ideas[p.idea]!.ask}`,
+    p.why,
   ].filter(Boolean).join(" ");
   const ends = p.rest ? `Checkmate follows. The main line is ${p.rest}.` : "";
   const moves = p.san.map((move, i) => {
@@ -58,4 +70,4 @@ ${numbered(at, theirs, p.last)} { ${side} to move. In the game you played ${p.pl
 `;
 }
 
-export const puzzlesPgn = (puzzles: Puzzle[]): string => puzzles.map((p, i) => game(p, i + 1)).join("\n");
+export const puzzlesPgn = (puzzles: Puzzle[], ideas: Ideas = {}): string => puzzles.map((p, i) => game(p, i + 1, ideas)).join("\n");

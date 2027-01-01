@@ -2,7 +2,7 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { Library } from "../src/library.ts";
-import { halfOf } from "../src/habits.ts";
+import { clocksAt, halfOf } from "../src/habits.ts";
 
 // 120 games of one line, in which Bob plays 3. Ng5 too fast and loses a knight
 // whenever he has White, and gives back a won game as Black.
@@ -70,6 +70,13 @@ test("the split uses only the id and gives two halves", () => {
   assert.equal(halfOf("abcdefab-0000"), "kept_aside");
 });
 
+test("the clocks at a move are left out when the game has none, or not for every move", () => {
+  const moves = (a: string, b: string) => `[White "x"]\n\n1. e4 ${a} 1... e5 ${b} 2. Nf3 { [%clk 0:01:01.5] } *`, clk = "{ [%clk 0:00:59.3] }";
+  assert.deepEqual(clocksAt(moves(clk, clk), "60+5", 3, "2. Nf3"), { you: 59.3, opponent: 59.3, spent: 2.8 });
+  assert.deepEqual(clocksAt(moves(clk, clk), "60+5", 1, "1. e4"), { you: 60, opponent: 60, spent: 5.7 });
+  for (const [pgn, control] of [[moves("", clk), "60+5"], [moves("", ""), "60+5"], [moves(clk, clk), "1/86400"]] as const) assert.equal(clocksAt(pgn, control, 3, "2. Nf3"), null);
+});
+
 test("the numbers of a period", async () => {
   const n = await tool("edition_numbers", PERIOD);
   assert.deepEqual([n.record, n.analyzed_games, n.games_not_analyzed_yet], [[121, 16, 0, 105], 120, 1]);
@@ -124,7 +131,7 @@ test("editions get the next number, are filled in, and cannot be changed", async
   assert.deepEqual([first.player, first.no, first.date, first.record, first.positions[0].best], ["Bob", 1, "2026-12-31", [121, 16, 0, 105], "3. Bb5"]);
   assert.equal(first.puzzles, 1);
   const { puzzles } = JSON.parse((db.prepare("SELECT body FROM editions WHERE no = 1").get() as { body: string }).body);
-  assert.deepEqual(puzzles, [{ id: `${idOf(1)}-5`, game: idOf(1), url: "https://www.chess.com/game/live/1", played: "3. Ng5", fen: "fen", ...PUZZLE }]);
+  assert.deepEqual(puzzles, [{ id: `${idOf(1)}-5`, game: idOf(1), url: "https://www.chess.com/game/live/1", played: "3. Ng5", played_line: "a", fen: "fen", ...PUZZLE, clock: { you: 890, opponent: 882, spent: 2 } }]);
   assert.deepEqual((await tool("find_mistakes", { puzzles: true })).mistakes.map((m: any) => m.game), [idOf(1)]);
   assert.equal(first.lead.example.url, "https://www.chess.com/game/live/3");
 
@@ -227,4 +234,21 @@ test("the steps are there as a skill and as a tool, and say the same", async () 
   // Every tool that the steps name must exist.
   const names = (await rpc("tools/list", {})).result.tools.map((t: any) => t.name);
   for (const [, name] of guide.matchAll(/`((?:read|edition|explore|test|save|find|get)_\w+)`/g)) assert.ok(names.includes(name), name);
+});
+
+test("puzzles are saved with the idea behind them, and a new idea is there for the next analysis", async () => {
+  const id = `${idOf(1)}-5`, n = await tool("edition_numbers", PERIOD);
+  assert.deepEqual(n.puzzles_to_explain, [{ puzzle: id, game: idOf(1), played: "3. Ng5", played_line: "a", fen: "fen", last: "Kf8", answer: ["Rh8+"], also_wins: null, mate_in: null, rest: null }]);
+  assert.ok(n.ideas.checks.ask && !n.ideas.corner);
+  const save = (puzzle_ideas: unknown, date = "2027-02-01") => tool("save_edition", { ...PERIOD, date, edition: { ...edition("Ideas."), puzzle_ideas } });
+  const why = "The rook  gives check.\nThe king must move.", corner = { idea: "corner", name: "Look at the corner", ask: "Is the corner free?" };
+  assert.match(await save({ puzzles: [{ puzzle: "nope-1", idea: "checks", why }] }), /no puzzle "nope-1"/);
+  assert.match(await save({ puzzles: [{ puzzle: id, idea: "corner", why }] }), /no idea "corner"/);
+  assert.match(await save({ puzzles: [{ puzzle: id, idea: "checks", why }, { puzzle: id, idea: "two", why }] }), /twice/);
+  assert.match(await save({ new_ideas: [{ ...corner, idea: "checks" }], puzzles: [{ puzzle: id, idea: "checks", why }] }), /already an idea/);
+  assert.match(await save({ puzzles: [{ puzzle: id, idea: "checks", why: "a } b" }] }), /Leave out/);
+  const { no } = await save({ new_ideas: [corner], puzzles: [{ puzzle: id, idea: "corner", why }] });
+  const body = JSON.parse((db.prepare("SELECT body FROM editions WHERE no = ?").get(no) as { body: string }).body);
+  assert.deepEqual([body.puzzles[0].idea, body.puzzles[0].why, body.ideas, body.puzzle_ideas], ["corner", "The rook gives check. The king must move.", { corner: { name: corner.name, ask: corner.ask } }, undefined]);
+  assert.deepEqual((await tool("edition_numbers", PERIOD)).ideas.corner, body.ideas.corner);
 });
