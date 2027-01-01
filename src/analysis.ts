@@ -29,11 +29,16 @@ export function migrateAnalysis(sql: Sql): void {
       PRIMARY KEY (account, id)
     );
   `);
+  if (!sql.exec("SELECT name FROM pragma_table_info('handed_out')").toArray().some(({ name }) => name === "tries")) {
+    sql.exec("ALTER TABLE handed_out ADD COLUMN tries INTEGER NOT NULL DEFAULT 1");
+  }
 }
 
 // A game that was handed out is not given to another job for this many seconds. If
 // its job stops early, the game is free again after that.
 const RESERVED = 30 * 60;
+// A game that stops its job this many times is given up, and not tried forever.
+const MAX_TRIES = 5;
 
 const text = z.string().max(500);
 const mistake = z.object({
@@ -83,13 +88,19 @@ export class Analysis {
       const limit = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), 50) : 20;
       // The newest games come first, so the backlog never holds up a game just played.
       const now = Math.round(Date.now() / 1000);
+      this.giveUp(now);
       const games = this.sql.exec(
         `SELECT account, id, color, pgn FROM games
          WHERE (account, id) IN (SELECT account, id ${WAITING}
            AND NOT EXISTS (SELECT 1 FROM handed_out h WHERE h.account = g.account AND h.id = g.id AND h.at > ?)
            ORDER BY ended_at DESC LIMIT ?) ORDER BY ended_at DESC`, now - RESERVED, limit,
       ).toArray();
-      for (const { account, id } of games) this.insert("handed_out", { account, id, at: now });
+      for (const { account, id } of games) {
+        this.sql.exec(
+          "INSERT INTO handed_out (account, id, at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at, tries = tries + 1",
+          account, id, now,
+        );
+      }
       return Response.json({ waiting: waiting(this.sql), games });
     }
     if (request.method !== "POST") return Response.json({ error: "Use GET or POST." }, { status: 405, headers: { allow: "GET, POST" } });
@@ -109,6 +120,16 @@ export class Analysis {
       for (const error of errors) this.insert("mistakes", { account: r.account, id: r.id, ...error, mine: error.mine ? 1 : 0 });
     });
     return Response.json({ saved: true });
+  }
+
+  private giveUp(now: number): void {
+    const stuck = this.sql.exec("SELECT account, id FROM handed_out WHERE tries >= ? AND at <= ?", MAX_TRIES, now - RESERVED).toArray();
+    for (const { account, id } of stuck) {
+      this.transaction(() => {
+        this.insert("analyses", { account, id, analyzed_at: now, problem: `no answer after ${MAX_TRIES} tries` });
+        this.sql.exec("DELETE FROM handed_out WHERE account = ? AND id = ?", account, id);
+      });
+    }
   }
 
   private insert(table: string, row: Record<string, string | number | null>): void {

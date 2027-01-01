@@ -289,6 +289,21 @@ test("games wait for analysis, newest first, until a result or a problem is stor
   assert.match(await read({ ids: ["id-3"], clocks: true }), /%clk/);
 });
 
+test("a game that never gets an answer is given up after five tries", async () => {
+  await collect();
+  // The table as it was before tries were counted.
+  db.exec("DROP TABLE handed_out; CREATE TABLE handed_out (account TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (account, id))");
+  library = open();
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await analysis()).body.games.length, 1);
+    assert.equal((await analysis()).body.games.length, 0);
+    later(31 * 60);
+  }
+  assert.deepEqual((await analysis()).body, { waiting: 0, games: [] });
+  const text = (await rpc("tools/call", { name: "get_analysis", arguments: { ids: ["id-1"] } })).result.content[0].text;
+  assert.match(text, /could not be analyzed \(no answer after 5 tries\)/);
+});
+
 test("a wrong result is refused and stores nothing, and a second result replaces the first", async () => {
   await collect();
   assert.equal((await analysis({ account: "bob", id: "id-1" })).status, 400);
