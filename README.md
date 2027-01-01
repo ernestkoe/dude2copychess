@@ -33,7 +33,7 @@ The MCP server is at `https://YOUR-WORKER/mcp`. These tools only read:
 | `get_games` | Gives the PGN of up to 10 games |
 | `summarize_games` | Counts wins, losses and draws, in total or by opening, opponent, month and more |
 | `get_analysis` | Gives up to 5 games with Stockfish's scores, marks and better lines |
-| `find_mistakes` | Lists the moves that Stockfish marked, with the better line |
+| `find_mistakes` | Lists the moves that Stockfish marked, with the better line, or only those that make a fair puzzle |
 | `summarize_mistakes` | Counts those moves by phase, kind, opening, time left and more |
 | `collection_status` | Shows how many games are stored and analyzed, and when chess.com was last checked |
 
@@ -71,7 +71,7 @@ Your questions stay in your own Worker. None are in this repository. [`src/check
 
 ### Read your analyses
 
-`https://YOUR-WORKER/paper` shows the analysis that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each one's own address. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
+`https://YOUR-WORKER/paper` shows the analysis that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each one's own address. An analysis also has a button that saves its puzzles as a PGN file for [Chessable](https://www.chessable.com). A puzzle is one of your mistakes where a single move was clearly best. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
 
 ### Share an analysis
 

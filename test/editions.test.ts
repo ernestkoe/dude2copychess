@@ -17,6 +17,7 @@ function annotated(line: readonly (readonly [string, number, number])[]): string
   }).join(" ") + " 0-1";
 }
 
+const PUZZLE = { before: "4k3/8/8/8/8/8/8/4K2R b K - 3 2", last: "Kf8", line: ["h1h8"], san: ["Rh8+"], also_wins: null, mate_in: null, score: 5.2, rest: null };
 let db: DatabaseSync, library: Library;
 const idOf = (i: number) => `0000000${(i % 16).toString(16)}-${i}`;
 const START = Date.UTC(2026, 9, 1) / 1000;
@@ -44,7 +45,7 @@ before(() => {
     });
     if (i === 120) continue; // not analyzed yet
     insert("analyses", { account: i % 10 ? "bob" : "bobby", id, analyzed_at: 1, pgn: annotated(white ? BLUNDER : WON) });
-    if (white) insert("mistakes", { account: i % 10 ? "bob" : "bobby", id, ply: 5, mine: 1, severity: "blunder", phase: "opening", kind: "lost_material", piece: "knight", played: "3. Ng5", best: "3. Bb5", played_line: "a", best_line: "b", score_before: "+0.20", score_after: "-4.00", win_drop: 30, clock: 888, spent: 2, fen: "fen" });
+    if (white) insert("mistakes", { account: i % 10 ? "bob" : "bobby", id, ply: 5, mine: 1, severity: "blunder", phase: "opening", kind: "lost_material", piece: "knight", played: "3. Ng5", best: "3. Bb5", played_line: "a", best_line: "b", score_before: "+0.20", score_after: "-4.00", win_drop: 30, clock: 888, spent: 2, fen: "fen", puzzle: i === 1 ? JSON.stringify(PUZZLE) : null });
   }
 });
 
@@ -121,6 +122,10 @@ test("editions get the next number, are filled in, and cannot be changed", async
   assert.equal((await save({ player: "Bob" })).no, 1);
   const first = await tool("read_editions", { no: 1 });
   assert.deepEqual([first.player, first.no, first.date, first.record, first.positions[0].best], ["Bob", 1, "2026-12-31", [121, 16, 0, 105], "3. Bb5"]);
+  assert.equal(first.puzzles, 1);
+  const { puzzles } = JSON.parse((db.prepare("SELECT body FROM editions WHERE no = 1").get() as { body: string }).body);
+  assert.deepEqual(puzzles, [{ id: `${idOf(1)}-5`, game: idOf(1), url: "https://www.chess.com/game/live/1", played: "3. Ng5", fen: "fen", ...PUZZLE }]);
+  assert.deepEqual((await tool("find_mistakes", { puzzles: true })).mistakes.map((m: any) => m.game), [idOf(1)]);
   assert.equal(first.lead.example.url, "https://www.chess.com/game/live/3");
 
   const again = await save({ player: "Bob" });

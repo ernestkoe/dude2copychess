@@ -4,13 +4,14 @@
 import { latestEdition, list, read, share, shareOf, sharedBy, unshare } from "./editions.ts";
 import type { Sql } from "./games.ts";
 import { editionPath, messagePage, paperPage } from "./paper.ts";
+import { type Puzzle, puzzlesPgn } from "./puzzles.ts";
 
 // `open` paths need no sign-in.
 type Route = { open: boolean } & (
   | { name: "missing" }
   | { name: "latest" }
   | { name: "shared"; token: string }
-  | { name: "edition" | "share" | "unshare"; player: string; no: number }
+  | { name: "edition" | "share" | "unshare" | "puzzles"; player: string; no: number }
 );
 
 export function routeOf(pathname: string): Route | null {
@@ -20,9 +21,9 @@ export function routeOf(pathname: string): Route | null {
   }
   if (!/^\/paper(\/|$)/.test(pathname)) return null;
   if (/^\/paper\/?$/.test(pathname)) return { open: false, name: "latest" };
-  const [, player, no, action] = pathname.match(/^\/paper\/([^/]+)\/([1-9]\d{0,8})(?:\/(share|unshare))?\/?$/) ?? [];
+  const [, player, no, action] = pathname.match(/^\/paper\/([^/]+)\/([1-9]\d{0,8})(?:\/(share|unshare|puzzles\.pgn))?\/?$/) ?? [];
   try {
-    if (player) return { open: false, name: (action ?? "edition") as "edition" | "share" | "unshare", player: decodeURIComponent(player), no: Number(no) };
+    if (player) return { open: false, name: (action?.replace(".pgn", "") ?? "edition") as "edition" | "share" | "unshare" | "puzzles", player: decodeURIComponent(player), no: Number(no) };
   } catch {
     // Bad percent encoding names no player.
   }
@@ -101,6 +102,11 @@ export function serve(sql: Sql, request: Request, route: Route): Response {
   if (route.name === "share") {
     share(sql, player, no, random(24).replaceAll("+", "-").replaceAll("/", "_"));
     return back();
+  }
+  if (route.name === "puzzles") {
+    const puzzles = Array.isArray(edition.puzzles) ? edition.puzzles as Puzzle[] : [];
+    if (!puzzles.length) return notFound(request);
+    return respond(request, 200, () => puzzlesPgn(puzzles), { "content-type": "application/x-chess-pgn; charset=utf-8", "content-disposition": `attachment; filename="ack-puzzles-${no}.pgn"` });
   }
   const token = shareOf(sql, player, no);
   return respond(request, 200, (nonce) => paperPage({ edition, issues: list(sql), share: { url: token && `${origin}/s/${token}` }, nonce }));

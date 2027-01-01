@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import type { Sql } from "./games.ts";
+import { puzzle } from "./puzzles.ts";
 
 export const SEVERITIES = ["inaccuracy", "mistake", "blunder"] as const;
 export const PHASES = ["opening", "middlegame", "endgame"] as const;
@@ -29,6 +30,10 @@ export function migrateAnalysis(sql: Sql): void {
       PRIMARY KEY (account, id)
     );
   `);
+  // Null if the move makes no fair puzzle, or was analyzed before puzzles were checked.
+  if (!sql.exec("SELECT name FROM pragma_table_info('mistakes')").toArray().some(({ name }) => name === "puzzle")) {
+    sql.exec("ALTER TABLE mistakes ADD COLUMN puzzle TEXT");
+  }
   if (!sql.exec("SELECT name FROM pragma_table_info('handed_out')").toArray().some(({ name }) => name === "tries")) {
     sql.exec("ALTER TABLE handed_out ADD COLUMN tries INTEGER NOT NULL DEFAULT 1");
   }
@@ -47,6 +52,7 @@ const mistake = z.object({
   played: text, best: text, played_line: text, best_line: text,
   score_before: text, score_after: text, win_drop: z.number(),
   clock: z.number().int().nullable(), spent: z.number().int().nullable(), fen: text,
+  puzzle: puzzle.nullish(),
 });
 const key = { account: z.string(), id: z.string() };
 const result = z.union([
@@ -117,7 +123,9 @@ export class Analysis {
       this.sql.exec("DELETE FROM mistakes WHERE account = ? AND id = ?", r.account, r.id);
       const { errors, ...row } = "errors" in r ? r : { ...r, errors: [] };
       this.insert("analyses", { ...row, analyzed_at: Math.round(Date.now() / 1000) });
-      for (const error of errors) this.insert("mistakes", { account: r.account, id: r.id, ...error, mine: error.mine ? 1 : 0 });
+      for (const error of errors) {
+        this.insert("mistakes", { account: r.account, id: r.id, ...error, mine: error.mine ? 1 : 0, puzzle: error.puzzle ? JSON.stringify(error.puzzle) : null });
+      }
     });
     return Response.json({ saved: true });
   }

@@ -11,6 +11,7 @@ import { draft, list, MOST_LISTED, playerOf, read, save } from "./editions.ts";
 import type { Sql, Value } from "./games.ts";
 import { explore, leads, load, restarts, test, unknown } from "./habits.ts";
 import { editionPath } from "./paper.ts";
+import { puzzlesOf } from "./puzzles.ts";
 import type { Runner } from "./runner.ts";
 import { SKILL } from "./skill.ts";
 
@@ -258,16 +259,17 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     description: `Lists single moves that Stockfish marked, from the games that match, with the better line. Scores are in pawns from the side of the player who moved. win_drop is how many percentage points the chance to win fell. played_line shows how the move is punished. clock and spent are seconds.`,
     inputSchema: z.object({
       ...filters, ...mistakeFilters,
+      puzzles: z.boolean().default(false).describe("Only moves that make a fair puzzle: one move was clearly best"),
       worst_first: z.boolean().default(false).describe("Biggest win_drop first. Otherwise the newest games come first."),
       limit: z.number().int().min(1).max(50).default(20),
       offset: z.number().int().min(0).default(0).describe("Use next_offset from the last answer to get the next page"),
     }),
     annotations: READ_ONLY,
-  }, async ({ min_severity, by, phase, kind, piece, worst_first, limit, offset, ...f }) => {
+  }, async ({ min_severity, by, phase, kind, piece, puzzles, worst_first, limit, offset, ...f }) => {
     const accounts = await ready(f.account);
     const games = where(f, accounts);
     const m = whereMistake({ min_severity, by, phase, kind, piece });
-    const from = `FROM mistakes m JOIN (SELECT * FROM games ${games.clause}) g ON g.account = m.account AND g.id = m.id WHERE ${m.clause}`;
+    const from = `FROM mistakes m JOIN (SELECT * FROM games ${games.clause}) g ON g.account = m.account AND g.id = m.id WHERE ${m.clause}${puzzles ? " AND m.puzzle IS NOT NULL" : ""}`;
     const values = [...games.values, ...m.values];
     const total: number = sql.exec(`SELECT count(*) AS n ${from}`, ...values).toArray()[0]!.n;
     const mistakes = sql.exec(
@@ -429,7 +431,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
 
   server.registerTool("save_edition", {
     title: "Save a game analysis",
-    description: "Saves a finished game analysis (an edition) for good, and gives it the next number. Give either edition.games or the dates from and to. It cannot be changed or deleted afterwards, so call this once, when the text is final. The record, openings, ratings and positions are added from the stored games. Follow edition_guide first.",
+    description: "Saves a finished game analysis (an edition) for good, and gives it the next number. Give either edition.games or the dates from and to. It cannot be changed or deleted afterwards, so call this once, when the text is final. The record, openings, ratings, positions and puzzles are added from the stored games. Follow edition_guide first.",
     inputSchema: z.object({
       ...period, from: period.from.optional(), to: period.to.optional(),
       player: z.string().trim().min(1).max(60).optional().describe("The player's name. Needed only for their first edition."),
@@ -470,7 +472,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     });
     const { no, repeated } = save(sql, player, accounts, date, edition, (number) => ({
       player, no: number, date, accounts, period: dates, record, ...edition, ...rest, ...(checked && { checklist: checked }),
-      lead: withGame(edition.lead), briefs: edition.briefs.map(withGame), positions,
+      lead: withGame(edition.lead), briefs: edition.briefs.map(withGame), positions, puzzles: puzzlesOf(sql, s),
     }));
     return answer({ saved: true, player, no, date, page: origin + editionPath(player, no), ...(repeated && { note: "This edition was saved before, so no new one was made." }) });
   });
@@ -490,7 +492,9 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     if (players.length > 1) throw new Error(`Give the player too: ${players.join(", ")}.`);
     const edition = players[0] === undefined ? null : read(sql, players[0], no);
     if (!edition) throw new Error(`There is no edition ${no}.`);
-    return answer(edition);
+    // They are on the page, and would make a long answer much longer.
+    const { puzzles, ...rest } = edition;
+    return answer({ ...rest, ...(Array.isArray(puzzles) && { puzzles: puzzles.length }) });
   });
 
   server.registerTool("collection_status", {

@@ -57,6 +57,26 @@ test("the owner reads the edition saved last, and any other by its address", asy
   assert.deepEqual([head.status, await head.text(), head.headers.get("content-type")], [200, "", "text/html; charset=utf-8"]);
 });
 
+test("the puzzles of an analysis are a file that only the owner gets", async () => {
+  assert.equal((await owner("/paper/Bob/1/puzzles.pgn")).status, 404);
+  assert.ok(!(await (await owner("/paper/Bob/1")).text()).includes("Save for Chessable"));
+  const made = { id: "g-50", game: "g", url: "https://www.chess.com/game/live/7", played: "26... Qb2", fen: "f", before: "4k3/8/8/8/8/8/8/4K2R w K - 3 26", last: "Kd2", line: [], san: ["Kf8"], also_wins: null, mate_in: null, score: 4.4, rest: null };
+  save("Bob", 3, "With puzzles.", 50);
+  db.prepare("UPDATE editions SET body = ? WHERE no = 3").run(JSON.stringify({ ...edition("Bob", 3, "With puzzles."), puzzles: [made, { ...made, before: "4k3/8/8/8/8/8/8/4K2R b K - 3 24", last: "Kh8", played: "25. Be5+", san: ["Rf8+", "Rxf8", "Be5+"], also_wins: "Kh1", mate_in: 4, rest: "26... Rf6 27. Bxf6#" }] }));
+  assert.match(await (await owner("/paper/Bob/3")).text(), /2 mistakes in these games make good puzzles[^]*href="\/paper\/Bob\/3\/puzzles\.pgn"/);
+  const res = await owner("/paper/Bob/3/puzzles.pgn"), text = await res.text();
+  assert.deepEqual([res.status, res.headers.get("content-disposition")], [200, 'attachment; filename="ack-puzzles-3.pgn"']);
+  assert.ok(text.includes("\n26. Kd2 { Black to move. In the game you played 26... Qb2. Find a better move. } 26... Kf8 { Black is ahead by about 4 pawns after this move. } *\n"), text);
+  assert.ok(text.includes("\n24... Kh8 { White to move. In the game you played 25. Be5+. Find a better move. } 25. Rf8+ { This forces checkmate in 4. 25. Kh1 also wins, but it takes longer. } 25... Rxf8 26. Be5+ { Checkmate follows. The main line is 26... Rf6 27. Bxf6#. } *\n"), text);
+  for (const path of ["/paper/Bob/3/puzzles", "/paper/Bob/3/share.pgn"]) assert.equal((await owner(path)).status, 404);
+  assert.equal((await stranger("/paper/Bob/3/puzzles.pgn")).status, 403);
+  await press("/paper/Bob/3/share");
+  const link = (await linkOn("/paper/Bob/3"))!;
+  assert.ok(!(await (await stranger(link)).text()).includes("puzzles.pgn"));
+  await press("/paper/Bob/3/unshare");
+  db.exec("DELETE FROM editions WHERE no = 3");
+});
+
 test("a share link opens one edition, the same for everyone, until it is switched off", async () => {
   const before = rows("editions");
   assert.equal(await linkOn("/paper/Bob/1"), undefined);

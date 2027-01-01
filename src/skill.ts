@@ -27,7 +27,7 @@ Reading many games uses up a daily limit of the server. One deep analysis uses o
 ## The last ten games
 
 1. **Get the games.** Call \`edition_numbers\` without dates. It lists the ten games, with the biggest lead and the least time left in each. If the person wants another number, give \`last\`. If \`games_not_analyzed_yet\` is there, say how many games are missing, or wait.
-2. **Read them all** with \`get_analysis\`, five at a time. Find positions for the reader with \`find_mistakes\`.
+2. **Read them all** with \`get_analysis\`, five at a time. Find positions for the reader with \`find_mistakes\` and \`puzzles: true\`, so that each has one clearly best move. If there are too few, leave \`puzzles\` out.
 3. **Check the known habits.** Call \`read_editions\` without a number for the list, and read the newest one that has checks. If there is one, call \`test_habits\` one time with its \`habit\` names, on the last six months. Do not search for new habits. If there is none, or there are under 40 games in that time, leave out \`checks\`.
 4. **Go through the checklist**, if \`edition_numbers\` gives one. See "The checklist" below.
 5. **Write what happened.** The lead is what these games had in common, or the moment that decided most points. Ten games are too few to show a habit, so never call something in them a habit, a trend or an improvement, and give no cost. Say in \`confidence\` that these are only ten games and that it may be luck. You may add what the last six months show, if \`test_habits\` gave \`printed\`. Use the kind \`note\` for briefs.
@@ -59,8 +59,8 @@ The point is honesty: many patterns look real and are luck. So find habits in on
 4. **Say your guesses before you test.** Tell the person the list, and whether each is a weakness or a strength. Add the habits from step 1. \`habit\` in the old edition's checks is the exact name. Where it is missing, find the name that fits the title in \`names\` from \`explore_habits\`. At most 12 in all.
 5. **Test once.** Call \`test_habits\` one time with the full list. Give an older period to compare with, if there are older games. Do not add habits after you have seen the answer, and do not test again with other dates.
 6. **Follow the verdicts.** \`printed\` held up. \`watching\` did not hold up clearly, but may be real. \`left out\` was luck, or has another explanation. If nothing is \`printed\`, the lead story says that nothing held up. Do not fill the space.
-7. **Read two or three of the example games** with \`get_analysis\`, so that you describe what really happened. Find positions for the reader with \`find_mistakes\`.
-8. **Write it** and call \`save_edition\` once. Give each check its exact \`habit\` name. The tool adds the record, openings, ratings and positions itself.
+7. **Read two or three of the example games** with \`get_analysis\`, so that you describe what really happened. Find positions for the reader with \`find_mistakes\` and \`puzzles: true\`, so that each has one clearly best move. If there are too few, leave \`puzzles\` out.
+8. **Write it** and call \`save_edition\` once. Give each check its exact \`habit\` name. The tool adds the record, openings, ratings, positions and puzzles itself. The page offers the puzzles as a file for Chessable.
 9. **Show it.** Give the person the edition in your reply, and the address in \`page\` that \`save_edition\` gave. There they can read it as a newspaper after signing in, and share it.
 
 ## Write it well
