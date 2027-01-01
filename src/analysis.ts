@@ -54,6 +54,11 @@ export function waiting(sql: Sql, account?: string): number {
     : sql.exec(`SELECT count(*) AS n ${WAITING} AND account = ?`, account).toArray()[0]!.n;
 }
 
+// When the newest game without analysis ended, or null if there is none.
+export function newestWaiting(sql: Sql): number | null {
+  return sql.exec(`SELECT max(ended_at) AS at ${WAITING}`).toArray()[0]!.at;
+}
+
 export class Analysis {
   private readonly sql: Sql;
   private readonly transaction: (work: () => void) => void;
