@@ -58,6 +58,7 @@ The steps are a [skill](https://modelcontextprotocol.io/extensions/skills/overvi
 | `test_habits` | Tests them on the other half, and says which ones hold up |
 | `save_edition` | Saves an analysis under the next number |
 | `read_editions` | Lists the saved analyses, or gives one in full |
+| `read_puzzles` | Gives the puzzles of the saved analyses, with their ideas, for a puzzle trainer |
 
 Many patterns in a few hundred games are luck. So a habit is found in one half of the games and tested on the other. The split uses only the game's id. [`src/habits.ts`](src/habits.ts) has the rules.
 

@@ -2,6 +2,7 @@
 // move. A puzzle opens one move earlier, so that the opponent's last move is seen first.
 
 import { z } from "zod";
+import type { Checklist } from "./checklist.ts";
 import type { Sql, Value } from "./games.ts";
 import { clocksAt } from "./habits.ts";
 import type { Ideas } from "./ideas.ts";
@@ -34,6 +35,32 @@ export function puzzlesOf(sql: Sql, games: { clause: string; values: Value[] }):
     const clock = pgn && clocksAt(pgn, String(time_control), ply, row.played);
     return { id: `${row.game}-${ply}`, ...row, ...JSON.parse(made), ...(clock && { clock }) } as Puzzle;
   });
+}
+
+// A reader that keeps its own copy, such as a puzzle trainer, asks only for what came after the last analysis it has.
+const AT_ONCE = 5;
+
+// The puzzles of the saved analyses after one number, oldest first. Analyses can share games, and then
+// they repeat a puzzle under the same id. `letters` are the checklist questions that could have caught the mistake.
+export function savedPuzzles(sql: Sql, player: string, after: number) {
+  const rows = sql.exec(
+    `SELECT no, date, json_extract(body, '$.puzzles') AS puzzles, json_extract(body, '$.ideas') AS ideas, json_extract(body, '$.checklist') AS checklist
+     FROM editions WHERE player = ? AND no > ? AND json_array_length(body, '$.puzzles') > 0 ORDER BY no LIMIT ${AT_ONCE + 1}`, player, after,
+  ).toArray();
+  return {
+    more: rows.length > AT_ONCE,
+    analyses: rows.slice(0, AT_ONCE).map(({ no, date, puzzles, ideas, checklist }) => {
+      const { questions, mistakes }: Partial<Checklist> = JSON.parse(checklist ?? "{}");
+      return {
+        no: no as number, date: date as string, ideas: JSON.parse(ideas ?? "{}") as Ideas,
+        ...(questions && { questions: Object.fromEntries(questions.map((q) => [q.letter, q.name])) }),
+        puzzles: (JSON.parse(puzzles) as Puzzle[]).map((p) => {
+          const letters = mistakes?.find((m) => m.game === p.game && m.played === p.played)?.letters;
+          return { ...p, ...(letters && { letters }) };
+        }),
+      };
+    }),
+  };
 }
 
 const numbered = (at: number, black: boolean, move: string): string => `${at}${black ? "..." : "."} ${move}`;
