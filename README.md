@@ -159,15 +159,19 @@ Use Node 22.19 or later.
 
         npx wrangler secret put ACCESS_KEY < ~/.dude2copychess-key
 
-4. Deploy. The deploy fails if `ACCESS_KEY` is not set.
+4. Say who you are: your name and the email addresses that you sign in with, with commas between them, such as `Ann, ann@example.com`. Use the name that your saved analyses have, if there are any.
+
+        npx wrangler secret put OWNER
+
+5. Deploy. The deploy fails if `ACCESS_KEY` or `OWNER` is not set.
 
         npm run deploy
 
-5. Give chess.com a way to reach you. `CONTACT` is an email address, and the Worker sends it to chess.com in the user agent, as chess.com asks.
+6. Give chess.com a way to reach you. `CONTACT` is an email address, and the Worker sends it to chess.com in the user agent, as chess.com asks.
 
         npx wrangler secret put CONTACT
 
-6. Name the chess.com accounts to collect, with commas between them. The first collection starts within 5 minutes and can take half an hour.
+7. Name the chess.com accounts to collect, with commas between them. The first collection starts within 5 minutes and can take half an hour.
 
         npx wrangler secret put CHESS_USERS
 
@@ -187,6 +191,8 @@ Claude's custom connectors sign in with OAuth. Cloudflare Access can do that for
 4. In Claude, add a custom connector with the address `https://YOUR-WORKER/mcp`.
 
 Access then guards `/mcp` in place of the key. The key still guards the games.
+
+A person must pass two checks. Cloudflare Access checks their email address, and the Worker then looks it up in its own list of people, in [`src/directory.ts`](src/directory.ts). For now that list holds only the owner, from the secret `OWNER`.
 
 If you let Access guard the whole Worker, a scheduled job cannot sign in. Add an Access application for the path `analysis` with a **Bypass** policy for everyone. The Worker still refuses requests without the analysis key.
 

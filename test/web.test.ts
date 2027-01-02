@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
 import { Library } from "../src/library.ts";
+import { directory, signedIn as access } from "./fakes.ts";
 
 // The Worker in front of a real library, with invented editions.
 let db: DatabaseSync, library: Library;
@@ -31,9 +32,9 @@ before(() => {
     {} as ConstructorParameters<typeof Library>[1]);
 });
 
-const env = { LIBRARY: { idFromName: (name: string) => name, get: () => ({ fetch: (request: Request) => library.fetch(request) }) } } as unknown as Parameters<typeof worker.fetch>[1];
+const env = { DIRECTORY: directory().binding, LIBRARY: { idFromName: (name: string) => name, get: () => ({ fetch: (request: Request) => library.fetch(request) }) } } as unknown as Parameters<typeof worker.fetch>[1];
 const send = (path: string, signedIn: boolean, init?: RequestInit) => worker.fetch(
-  new Request(ORIGIN + path, init) as Request<unknown, IncomingRequestCfProperties>, env, (signedIn ? { access: { aud: "app" } } : {}) as unknown as ExecutionContext);
+  new Request(ORIGIN + path, init) as Request<unknown, IncomingRequestCfProperties>, env, signedIn ? access() : {} as ExecutionContext);
 const owner = (path: string, init?: RequestInit) => send(path, true, init);
 const stranger = (path: string, init?: RequestInit) => send(path, false, init);
 const press = (path: string) => owner(path, { method: "POST", headers: { origin: ORIGIN } });
