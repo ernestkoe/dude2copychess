@@ -12,23 +12,32 @@ export interface View {
   edition: Record<string, any>; // the saved body, parsed
   issues: { player: string; no: number; date: string; headline: string }[] | null; // null on a shared page
   share: { url: string | null } | null; // null on a shared page; url null = not shared
+  puzzles?: { all: number; due: number; dueEverywhere: number } | null; // those of this edition, and how many wait in all
   nonce: string; // for the one <script>
 }
 
 export const editionPath = (player: string, no: number): string => `/paper/${encodeURIComponent(player)}/${no}`;
 
+export const sectionPath = (player: string, page: "analyses" | "puzzles" | "puzzles/solve" | "progress"): string => `/paper/${encodeURIComponent(player)}/${page}`;
+
+// The way around the app. It is on every page of the owner, and on no shared page.
+export const nav = (player: string, here: "home" | "analyses" | "puzzles" | "", due: number): string => {
+  const link = (key: string, href: string, text: string, more = "") => `<a href="${esc(href)}"${key === here ? ' aria-current="page"' : ""}><span>${text}</span>${more}</a>`;
+  return `<nav aria-label="Main">${link("home", "/paper", "Front page")}${link("analyses", sectionPath(player, "analyses"), "Analyses")}${link("puzzles", sectionPath(player, "puzzles"), "Puzzles", due ? `<b class="due" aria-label="${due} to solve today">${due}</b>` : "")}</nav>`;
+};
+
 const INK = "#161616", RED = "#9E3B31", BLUE = "#35546E";
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const esc = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]!);
-const list = (value: unknown): any[] => (Array.isArray(value) ? value.filter((v) => v != null) : []);
-const map = <T>(items: T[], html: (item: T, i: number) => string): string => items.map(html).join("\n");
+export const esc = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]!);
+export const list = (value: unknown): any[] => (Array.isArray(value) ? value.filter((v) => v != null) : []);
+export const map = <T>(items: T[], html: (item: T, i: number) => string): string => items.map(html).join("\n");
 // Only writes the part if there is something to put in it.
 const when = (value: unknown, html: (v: string) => string): string => (value === undefined || value === null || value === "" ? "" : html(esc(value)));
 
 const count = (n: number): string => n.toLocaleString("en-US");
-const plural = (n: number, word: string): string => `${count(n)} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, word: string): string => `${count(n)} ${word}${n === 1 ? "" : "s"}`;
 // [games, won, drawn, lost]
 const isRecord = (r: unknown): r is [number, number, number, number] => Array.isArray(r) && r.length === 4 && r.every((v) => Number.isFinite(v));
 const score = ([n, won, drawn]: number[]): number => (n! > 0 ? (100 * (won! + drawn! / 2)) / n! : 0);
@@ -40,7 +49,7 @@ function day(value: unknown): { y: number; m: number; d: number } | null {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : { y: date.getUTCFullYear(), m: date.getUTCMonth(), d: date.getUTCDate() };
 }
-const longDate = (value: unknown): string => { const t = day(value); return t ? `${MONTHS[t.m]} ${t.d}, ${t.y}` : ""; };
+export const longDate = (value: unknown): string => { const t = day(value); return t ? `${MONTHS[t.m]} ${t.d}, ${t.y}` : ""; };
 function periodText(period: any): string {
   const a = day(period?.from), b = day(period?.to);
   if (!a || !b) return "";
@@ -271,10 +280,10 @@ const DEEPER: [title: string, text: string, ask: string][] = [
   ["One question", "Ask about one thing, such as an opening, a color or the clock. You get a short answer, and nothing is saved.", "How do I do with Black against 1. e4?"],
 ];
 // Chessable has no way to receive puzzles from another site, so the player imports the file.
-const puzzlesPart = (n: number, path: string): string => `<section class="section stack g14" id="puzzles"><h2 class="h34">Your puzzles</h2>
+const puzzlesPart = (n: number, path: string, solve: string): string => `<section class="section stack g14" id="puzzles"><h2 class="h34">Your puzzles</h2>
 <p>${n === 1 ? "One mistake in these games makes a good puzzle" : `${count(n)} mistakes in these games make good puzzles`}. In each one, a single move is clearly best. It starts with your opponent’s last move, and then it is your turn.</p>
-<div class="buttons"><a class="btn dark" href="${esc(path)}/puzzles.pgn" download>Save for Chessable</a></div>
-<p class="small">This saves a PGN file. On the Chessable website, make a course of the type Tactics. Then choose Tools, Import PGN. Turn off “Import all sub-variations as their own item”.</p></section>`;
+<div class="buttons"><a class="btn dark" href="${esc(solve)}">Solve them here</a><a class="btn" href="${esc(path)}/puzzles.pgn" download>Save for Chessable</a></div>
+<p class="small">“Save for Chessable” gives you a PGN file. On the Chessable website, make a course of the type Tactics. Then choose Tools, Import PGN. Turn off “Import all sub-variations as their own item”.</p></section>`;
 
 const deeper = (): string => `<section class="section stack g14" id="deeper"><h2 class="h34">Go deeper</h2>
 <p class="serif s20">A few games show what happened. Only many games can show a habit. To go further back, ask Claude one of these.</p>
@@ -292,6 +301,10 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{o
 [hidden]{display:none!important}
 .page{max-width:1200px;margin:0 auto;padding:24px clamp(16px,4vw,40px) 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
 .masthead{text-align:center;font-weight:600;font-size:clamp(28px,5.2vw,60px);line-height:1.1;letter-spacing:-.015em;padding-bottom:12px}
+nav{display:flex;flex-wrap:wrap;gap:0 26px;border-top:1px solid ${INK}}.masthead+nav{justify-content:center}
+nav a{display:inline-flex;align-items:center;gap:7px;min-height:44px;font-weight:600;text-decoration:none}nav a[aria-current] span{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:6px}
+.due{font-size:13px;line-height:20px;min-width:20px;box-sizing:border-box;padding:0 6px;border-radius:10px;background:${BLUE};color:#FFFFFF;text-align:center}
+.masthead a{color:inherit;text-decoration:none}
 .dateline{border-top:1px solid ${INK};border-bottom:4px double ${INK};padding:8px 0;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 24px;font-size:14px}
 .who{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:center;justify-content:space-between;padding:18px 0;border-bottom:1px solid ${INK}}
 .name{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px}
@@ -377,7 +390,7 @@ all("[data-copy]").forEach((b) => b.addEventListener("click", () => {
 
 const FONTS = "https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400&amp;display=swap";
 
-const document_ = (title: string, body: string): string => `<!doctype html>
+export const document_ = (title: string, body: string, style = ""): string => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -385,7 +398,7 @@ const document_ = (title: string, body: string): string => `<!doctype html>
 <meta name="robots" content="noindex, nofollow">
 <title>${title}</title>
 <link rel="stylesheet" href="${FONTS}">
-<style>${STYLE}</style>
+<style>${STYLE}${style}</style>
 </head>
 <body>
 <div class="page">
@@ -401,8 +414,9 @@ export const messagePage = (title: string, text: string): string => document_(`$
 
 const KICKERS: Record<string, string> = { weakness: "This also costs you points", "weaker sign": "We are less sure of this one", strength: "What you do well", note: "Also in these games" };
 
-export function paperPage({ edition: e, issues, share, nonce }: View): string {
+export function paperPage({ edition: e, issues, share, puzzles, nonce }: View): string {
   const lead = e.lead ?? {}, path = editionPath(String(e.player ?? ""), Number(e.no));
+  const solve = `${sectionPath(String(e.player ?? ""), "puzzles/solve")}?analysis=${Number(e.no)}`;
   const parts = list(lead.parts), notes = list(lead.notes), steps = list(lead.steps), positions = list(e.positions);
   const checks = list(e.checks), method = list(e.method), opened = list(e.openings);
   const rated = ratings(list(e.ratings), e.period);
@@ -416,10 +430,10 @@ export function paperPage({ edition: e, issues, share, nonce }: View): string {
   ].filter(Boolean).join("");
 
   const header = `<header class="stack">
-<div class="masthead">${PAPER}</div>
-<div class="dateline">${dateline}</div>
+<div class="masthead">${issues ? `<a href="/paper">${PAPER}</a>` : PAPER}</div>
+${issues ? nav(String(e.player ?? ""), "", puzzles?.dueEverywhere ?? 0) : ""}<div class="dateline">${dateline}</div>
 <div class="who"><div class="name"><h1>${esc(e.player)}</h1>${games ? `<span>${count(games[1])} won, ${count(games[2])} drawn, ${count(games[3])} lost, ${percent(games)} of the points</span>` : ""}</div>
-${issues ? `<div class="buttons">${latest > e.no ? `<a class="btn" href="${esc(editionPath(String(e.player), latest))}">Go to the latest analysis</a>` : ""}${share ? '<a class="tap" href="#sharing">Share</a>' : ""}<a class="tap" href="#editions">All analyses</a></div>` : ""}</div>
+${issues ? `<div class="buttons">${latest > e.no ? `<a class="btn" href="${esc(editionPath(String(e.player), latest))}">Go to the latest analysis</a>` : ""}${share ? '<a class="tap" href="#sharing">Share</a>' : ""}${puzzles?.all ? `<a class="btn dark" href="${esc(solve)}">${puzzles.due ? `Solve ${plural(puzzles.due, "puzzle")} from these games` : `Practice ${plural(puzzles.all, "puzzle")} from these games`}</a>` : ""}</div>` : ""}</div>
 </header>`;
 
   const front = `<section class="cols${positions.length ? " lead" : ""}">
@@ -486,7 +500,7 @@ ${share.url ? `<p>Anyone with this link can read this analysis without signing i
 
   return document_(`${SHORT}, Game analysis No. ${esc(e.no)}: ${esc(lead.head)}`, [
     header, front, two("cost", gap, how), gamesList(list(e.games)), issues ? checklistPart(e.checklist, list(e.games)) : "", briefs && `<section class="section cols pair briefs">${briefs}</section>`,
-    two("pair", checked, made), two("back", opened.length ? openings(opened) : "", rated), issues && list(e.puzzles).length ? puzzlesPart(list(e.puzzles).length, path) : "", issues ? deeper() : "", sharing, back,
+    two("pair", checked, made), two("back", opened.length ? openings(opened) : "", rated), issues && list(e.puzzles).length ? puzzlesPart(list(e.puzzles).length, path, solve) : "", issues ? deeper() : "", sharing, back,
     `<script nonce="${esc(nonce)}">${SCRIPT}</script>`,
   ].filter(Boolean).join("\n"));
 }

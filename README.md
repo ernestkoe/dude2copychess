@@ -72,7 +72,15 @@ Your questions stay in your own Worker. None are in this repository. [`src/check
 
 ### Read your analyses
 
-`https://YOUR-WORKER/paper` shows the analysis that you saved last, as a newspaper page, with links to all the others. `save_edition` and `read_editions` give each one's own address. An analysis also has a button that saves its puzzles as a PGN file for [Chessable](https://www.chessable.com). A puzzle is one of your mistakes where a single move was clearly best. The analysis can also explain the idea behind it, and the file then has that after the answer. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
+`https://YOUR-WORKER/paper` is the front page, in the style of a newspaper. It shows your latest analysis, and how many puzzles wait for you today. From there you reach every analysis and every puzzle. `save_edition` and `read_editions` give each analysis's own address. An analysis also has a button that saves its puzzles as a PGN file for [Chessable](https://www.chessable.com). A puzzle is one of your mistakes where a single move was clearly best. The analysis can also explain the idea behind it, and the file then has that after the answer. These pages open only after you [sign in with Cloudflare Access](#protect-the-page). The access key does not open them.
+
+### Solve your puzzles
+
+**Puzzles** shows every puzzle from your analyses, by idea or by analysis. The trainer plays your opponent's last move, and then it is your turn. Solve a puzzle on the first try and it stays away longer each time, from 1 day up to 6 months. Miss it and it comes back the same day.
+
+Your progress is saved in the Worker, so your phone and your computer share it. Results that could not be sent wait in the browser until the next visit.
+
+The browser files are in [`web/`](web). After a change there, run `npm run web`. The chess rules come from [chess.js](https://github.com/jhlywa/chess.js) by Jeff Hlywa, under its own license at the top of the file.
 
 ### Share an analysis
 
