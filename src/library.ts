@@ -3,7 +3,7 @@
 
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { migrate, type Sql } from "./games.ts";
-import { callerOf } from "./caller.ts";
+import { analyzesEveryone, callerOf } from "./caller.ts";
 import { Analysis } from "./analysis.ts";
 import { Collector } from "./collector.ts";
 import { migrateEditions } from "./editions.ts";
@@ -19,6 +19,7 @@ const LONGEST_WAIT = 30 * 60;
 export class Library implements DurableObject {
   private readonly sql: Sql;
   private readonly storage: DurableObjectStorage;
+  private readonly env: AppEnv;
   private readonly collector: Collector;
   private readonly analysis: Analysis;
   private readonly runner: Runner;
@@ -26,6 +27,7 @@ export class Library implements DurableObject {
 
   constructor(state: DurableObjectState, env: AppEnv) {
     this.storage = state.storage;
+    this.env = env;
     const sql: Sql = (this.sql = state.storage.sql);
     migrate(sql);
     migrateEditions(sql);
@@ -44,18 +46,19 @@ export class Library implements DurableObject {
   // Only the Worker can reach this, and it has checked the caller already.
   async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url), caller = callerOf(request);
-    this.collector.use(caller.accounts);
-    if (pathname === "/mcp") return this.mcp.fetch(request);
-    if (pathname === "/analysis") return this.analysis.fetch(request);
-    const route = routeOf(pathname);
-    if (route) return serve(this.sql, request, route, caller);
     // The player was removed. The tables go too, so work that is still running cannot save anything.
     if (pathname === "/erase") {
       await this.storage.deleteAll();
       return Response.json({ erased: true });
     }
+    this.collector.use(caller.accounts);
+    this.analysis.use(caller.accounts, caller.newest);
+    if (pathname === "/mcp") return this.mcp.fetch(request);
+    if (pathname === "/analysis") return this.analysis.fetch(request);
+    const route = routeOf(pathname);
+    if (route) return serve(this.sql, request, route, caller);
     await this.collector.collectDue();
-    await this.runner.startIfNeeded();
+    if (caller.newest === null || analyzesEveryone(this.env)) await this.runner.startIfNeeded();
     // An agent can find a new game between two visits, so the wait is never long.
     const now = Date.now() / 1000;
     return Response.json({ next: Math.round(Math.min(this.collector.next() ?? Infinity, now + LONGEST_WAIT)) });

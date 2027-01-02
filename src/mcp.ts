@@ -585,6 +585,7 @@ An analysis, a note and a picked puzzle are saved with the coach's name on them.
     inputSchema: z.object({}),
     annotations: READ_ONLY,
   }, async () => answer({
+    ...(caller.newest !== null && { analysis_covers: `The newest ${caller.newest} rapid games, and every rapid game after that. Other games are stored, but not analyzed.` }),
     now: iso(Math.floor(Date.now() / 1000)),
     accounts: collector.accounts.map((account) => {
       const { last_success, next_check, problem, failures } = collector.status(account);

@@ -29,6 +29,7 @@ export function migrateAnalysis(sql: Sql): void {
       account TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL,
       PRIMARY KEY (account, id)
     );
+    CREATE TABLE IF NOT EXISTS wanted (one INTEGER PRIMARY KEY CHECK (one = 1), accounts TEXT NOT NULL, newest INTEGER);
   `);
   // Null if the move makes no fair puzzle, or was analyzed before puzzles were checked.
   if (!sql.exec("SELECT name FROM pragma_table_info('mistakes')").toArray().some(({ name }) => name === "puzzle")) {
@@ -64,9 +65,15 @@ const result = z.union([
   }),
 ]);
 
-// Other rules, such as Chess960 and bughouse, are left out.
+// Other rules, such as Chess960 and bughouse, are left out. So are accounts that the player
+// took off, and for a new player all but the newest rapid games.
 const WAITING = `FROM games g WHERE rules = 'chess' AND moves > 0
-  AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.account = g.account AND a.id = g.id)`;
+  AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.account = g.account AND a.id = g.id)
+  AND account IN (SELECT value FROM json_each((SELECT accounts FROM wanted)))
+  AND ((SELECT newest FROM wanted) IS NULL OR (account, id) IN (
+    SELECT account, id FROM games WHERE rules = 'chess' AND moves > 0 AND time_class = 'rapid'
+      AND account IN (SELECT value FROM json_each((SELECT accounts FROM wanted)))
+    ORDER BY ended_at DESC LIMIT coalesce((SELECT newest FROM wanted), 0)))`;
 
 export function waiting(sql: Sql, account?: string): number {
   return account === undefined ? sql.exec(`SELECT count(*) AS n ${WAITING}`).toArray()[0]!.n
@@ -90,6 +97,13 @@ export class Analysis {
     this.sql = sql;
     this.transaction = transaction;
     migrateAnalysis(sql);
+  }
+
+  // Says which games to analyze.
+  use(accounts: string[], newest: number | null): void {
+    const kept = this.sql.exec("SELECT accounts, newest FROM wanted").toArray()[0], now = JSON.stringify(accounts);
+    if (kept && kept.accounts === now && kept.newest === newest) return;
+    this.sql.exec("INSERT OR REPLACE INTO wanted (one, accounts, newest) VALUES (1, ?, ?)", now, newest);
   }
 
   async fetch(request: Request): Promise<Response> {
