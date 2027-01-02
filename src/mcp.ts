@@ -12,7 +12,7 @@ import type { Sql, Value } from "./games.ts";
 import { explore, leads, load, restarts, test, unknown } from "./habits.ts";
 import { explain, ideasOf } from "./ideas.ts";
 import { editionPath } from "./paper.ts";
-import { puzzlesOf } from "./puzzles.ts";
+import { puzzlesOf, savedPuzzles } from "./puzzles.ts";
 import type { Runner } from "./runner.ts";
 import { SKILL } from "./skill.ts";
 
@@ -500,6 +500,20 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     // They are on the page, and would make a long answer much longer.
     const { puzzles, ...rest } = edition;
     return answer({ ...rest, ...(Array.isArray(puzzles) && { puzzles: puzzles.length }) });
+  });
+
+  server.registerTool("read_puzzles", {
+    title: "Read puzzles",
+    description: "The puzzles kept in the saved editions, oldest edition first, for a puzzle trainer. Each opens at before with the opponent's last move, and line is the answer. ideas says what each idea means. Editions can share games, so the same puzzle id can come more than once. If more is true, ask again with after set to the highest no you got.",
+    inputSchema: z.object({
+      after: z.number().int().min(0).default(0).describe("Only editions with a higher number than this"),
+      player: z.string().optional().describe("Needed only if there are editions of more than one player"),
+    }),
+    annotations: READ_ONLY,
+  }, async ({ after, player }) => {
+    const players = [...new Set(list(sql, player).map((e) => e.player))];
+    if (players.length > 1) throw new Error(`Give the player too: ${players.join(", ")}.`);
+    return answer(players[0] === undefined ? { more: false, analyses: [] } : { player: players[0], ...savedPuzzles(sql, players[0], after) });
   });
 
   server.registerTool("collection_status", {

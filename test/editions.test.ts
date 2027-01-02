@@ -252,3 +252,22 @@ test("puzzles are saved with the idea behind them, and a new idea is there for t
   assert.deepEqual([body.puzzles[0].idea, body.puzzles[0].why, body.ideas, body.puzzle_ideas], ["corner", "The rook gives check. The king must move.", { corner: { name: corner.name, ask: corner.ask } }, undefined]);
   assert.deepEqual((await tool("edition_numbers", PERIOD)).ideas.corner, body.ideas.corner);
 });
+
+test("a trainer reads the saved puzzles, and then only those of newer analyses", async () => {
+  const id = `${idOf(1)}-5`, all = await tool("read_puzzles");
+  assert.equal(all.more, false);
+  assert.ok(all.analyses.length >= 2 && all.analyses.every((a: any) => a.puzzles.some((p: any) => p.id === id)));
+  const last = all.analyses.at(-1);
+  assert.deepEqual([last.puzzles[0].idea, last.ideas.corner.name, last.puzzles[0].letters, last.questions], ["corner", "Look at the corner", undefined, undefined]);
+  assert.deepEqual((await tool("read_puzzles", { after: last.no })).analyses, []);
+
+  // Six more, the last one with a checklist. They come five at a time.
+  const { body, ...row } = db.prepare("SELECT * FROM editions WHERE no = ?").get(last.no) as { body: string; no: number };
+  const checklist = { questions: [{ letter: "L", name: "Loose pieces", ask: "a", counts: "b" }], mistakes: [{ game: idOf(1), played: "3. Ng5", letters: ["L"], text: "c" }, { game: idOf(2), played: "3. Ng5", letters: [], text: "c" }] };
+  for (let i = 1; i <= 6; i++) insert("editions", { ...row, no: last.no + i, body: JSON.stringify({ ...JSON.parse(body), ...(i === 6 && { checklist }) }) });
+  const first = await tool("read_puzzles", { after: last.no });
+  assert.deepEqual([first.more, first.analyses.map((a: any) => a.no - last.no)], [true, [1, 2, 3, 4, 5]]);
+  const rest = await tool("read_puzzles", { after: last.no + 5 });
+  assert.deepEqual([rest.more, rest.analyses.length, rest.analyses[0].questions, rest.analyses[0].puzzles[0].letters], [false, 1, { L: "Loose pieces" }, ["L"]]);
+  db.prepare("DELETE FROM editions WHERE no > ?").run(last.no);
+});

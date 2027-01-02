@@ -400,6 +400,6 @@ test("wrong input gives an error the agent can act on", async () => {
 
 test("every tool is marked as read-only, except the one that saves", async () => {
   const { result } = await rpc("tools/list", {});
-  assert.equal(result.tools.length, 13);
+  assert.equal(result.tools.length, 14);
   assert.deepEqual(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name), ["save_edition"]);
 });
