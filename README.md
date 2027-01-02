@@ -188,7 +188,9 @@ Claude's custom connectors sign in with OAuth. Cloudflare Access can do that for
 
 Access then guards `/mcp` in place of the key. The key still guards the games.
 
-A person must pass two checks. Cloudflare Access checks their email address, and the Worker then looks it up in its own list of people, in [`src/directory.ts`](src/directory.ts). For now that list holds only the owner, from the secret `OWNER`.
+A person must pass two checks. Cloudflare Access checks their email address, and the Worker then looks it up in its own list of people, in [`src/directory.ts`](src/directory.ts). The owner comes from the secret `OWNER`, and adds the others on the page `/people`. Everyone uses that page to name their chess.com accounts and to choose their coaches. The owner approves each account before its games are collected.
+
+To let someone in, do both: add them on `/people`, and allow their email address in the Access applications. Removing someone on `/people` deletes their games, analyses and progress. Take them off in Access too.
 
 Each person has a library of their own: a separate database with only their games, analyses, puzzles and progress. The Worker opens one only after the list says that this person may. A coach can read the library of a player who is linked to them, and save analyses there under the coach's own name. Only the player can solve puzzles for the record, share an analysis or switch a link off. [`test/apart.test.ts`](test/apart.test.ts) tries every page, tool and link as each kind of person.
 
@@ -196,9 +198,9 @@ If you let Access guard the whole Worker, a scheduled job cannot sign in. Add an
 
 ### Protect the page
 
-`/paper` needs Cloudflare Access in front of it. Without Access, the Worker refuses everyone there.
+`/paper` and `/people` need Cloudflare Access in front of them. Without Access, the Worker refuses everyone there.
 
-1. In **Zero Trust**, add a self-hosted Access application for the address of your Worker with the path `paper`. Allow only your own email address. If Access guards the whole Worker, this is already done.
+1. In **Zero Trust**, add a self-hosted Access application for the address of your Worker with the paths `paper` and `people`. Allow only your own email address. If Access guards the whole Worker, this is already done.
 2. If Access guards the whole Worker, people with a share link cannot sign in. Add an Access application for the path `s` with a **Bypass** policy for everyone. Do this for shared links only.
 
 The Bypass is safe because the Worker checks the token itself. Under `/s/` it gives out only the analysis that a token belongs to. Everything else stays behind the sign-in or the key.

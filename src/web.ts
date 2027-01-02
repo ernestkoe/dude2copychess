@@ -143,7 +143,7 @@ export function serve(sql: Sql, request: Request, route: Route, caller: Caller):
   // The bare address is the front page of this library's player. All others name one.
   const { player } = caller;
   if ("player" in route && route.player !== player) return notFound(request);
-  if (route.name === "home" && !list(sql, player).length) return message(request, 200, "No game analysis yet", 'Ask an agent that is connected to the MCP server to "analyze my last ten games".');
+  if (route.name === "home" && !list(sql, player).length) return respond(request, 200, () => messagePage("No game analysis yet", 'Ask an agent that is connected to the MCP server to "analyze my last ten games".', '<p><a class="tap" href="/people">Accounts and coaches</a></p>'));
   if (route.name === "home") return respond(request, 200, (nonce) => homePage(shelf(sql, player), nonce));
   if (!("no" in route)) {
     if (!list(sql, player).length) return notFound(request);

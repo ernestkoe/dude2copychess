@@ -45,6 +45,8 @@ export function setOwner(sql: Sql, owner: string | undefined, accounts: string |
   // The owner's games were there before there were other people, in the library "main".
   sql.exec("INSERT INTO people (id, name, library, owner, added_at) VALUES ('owner', ?, 'main', 1, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name", name, now());
   for (const email of emails) sql.exec("INSERT OR REPLACE INTO logins (email, person) VALUES (?, 'owner')", email);
+  // The first accounts come from CHESS_USERS. After that, the page of people decides.
+  if (sql.exec("SELECT 1 FROM accounts WHERE person = 'owner'").toArray().length) return;
   for (const account of (accounts ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean)) {
     sql.exec("INSERT OR IGNORE INTO accounts (account, person, approved) VALUES (?, 'owner', 1)", account);
   }
@@ -129,7 +131,10 @@ export function claimAccount(sql: Sql, me: string, account: string): void {
 }
 
 export function approveAccount(sql: Sql, account: string): void {
-  sql.exec("UPDATE accounts SET approved = 1 WHERE account = ?", account.toLowerCase());
+  const name = account.toLowerCase();
+  sql.exec("UPDATE accounts SET approved = 1 WHERE account = ?", name);
+  // Its games are wanted now, and not at the next visit that was planned before.
+  sql.exec("UPDATE people SET next_visit = 0 WHERE id = (SELECT person FROM accounts WHERE account = ?)", name);
 }
 
 // Only the player calls this for themselves. A coach never links to a player.
@@ -142,6 +147,82 @@ export function linkCoach(sql: Sql, me: string, coach: string): void {
 // Either of the two can end it.
 export function endLink(sql: Sql, player: string, coach: string): void {
   sql.exec("DELETE FROM links WHERE player = ? AND coach = ?", player, coach);
+}
+
+// All that the page of people shows to this person. Only the owner gets `people`.
+export interface Roster {
+  me: Person; owner: string; accounts: { account: string; approved: boolean }[]; coaches: string[]; players: string[];
+  people: (Person & { emails: string[]; accounts: { account: string; approved: boolean }[] })[] | null;
+}
+
+export function roster(sql: Sql, me: Person): Roster {
+  const all = (query: string, ...values: string[]) => sql.exec(query, ...values).toArray();
+  const accounts = (id: string) => all("SELECT account, approved FROM accounts WHERE person = ? ORDER BY account", id).map((a) => ({ account: a.account as string, approved: a.approved === 1 }));
+  return {
+    me, owner: all("SELECT name FROM people WHERE owner = 1")[0]?.name ?? "the owner", accounts: accounts(me.id),
+    coaches: all("SELECT c.name FROM links l JOIN people c ON c.id = l.coach WHERE l.player = ? ORDER BY c.name", me.id).map((c) => c.name),
+    players: all("SELECT p.name FROM links l JOIN people p ON p.id = l.player WHERE l.coach = ? ORDER BY p.name", me.id).map((p) => p.name),
+    people: me.owner ? all("SELECT * FROM people ORDER BY owner DESC, name").map((row) => ({
+      ...person(row)!, emails: all("SELECT email FROM logins WHERE person = ? ORDER BY email", row.id).map((l) => l.email), accounts: accounts(row.id),
+    })) : null,
+  };
+}
+
+// What the forms on the page of people ask for. Those of the owner start with "person".
+export type Deed = "account add" | "account drop" | "coach link" | "coach end" | "player leave"
+  | "person add" | "person approve" | "person refuse" | "person coach" | "person remove";
+
+// Does it, or says why not. `erase` is a library that the Worker must empty now.
+export function change(sql: Sql, me: Person, deed: string, form: Record<string, string>): { problem?: string; erase?: string } {
+  const value = (name: string): string => (form[name] ?? "").trim();
+  const named = (name: string): Person => {
+    const found = person(sql.exec("SELECT * FROM people WHERE name = ?", name).toArray()[0]);
+    if (!found) throw new Error(`There is nobody named "${name}".`);
+    return found;
+  };
+  try {
+    if (deed.startsWith("person ") && !me.owner) throw new Error("Only the owner can do that.");
+    switch (deed as Deed) {
+      case "account add":
+        claimAccount(sql, me.id, value("account"));
+        if (me.owner) approveAccount(sql, value("account"));
+        break;
+      case "account drop": sql.exec("DELETE FROM accounts WHERE account = ? AND person = ?", value("account").toLowerCase(), me.id); break;
+      case "coach link": linkCoach(sql, me.id, value("name")); break;
+      case "coach end": endLink(sql, me.id, named(value("name")).id); break;
+      case "player leave": endLink(sql, named(value("name")).id, me.id); break;
+      case "person add":
+        if (!value("consent")) throw new Error("Someone under 18 can join only with a parent's yes. Tick the box to confirm.");
+        addPerson(sql, value("name"), value("email"), value("coach") !== "");
+        break;
+      case "person approve": approveAccount(sql, value("account")); break;
+      case "person refuse": sql.exec("DELETE FROM accounts WHERE account = ? AND approved = 0", value("account").toLowerCase()); break;
+      case "person coach": {
+        const { id } = named(value("name")), coach = value("coach") !== "";
+        sql.exec("UPDATE people SET coach = ? WHERE id = ?", coach ? 1 : 0, id);
+        // The links would come back to life if this person became a coach again.
+        if (!coach) sql.exec("DELETE FROM links WHERE coach = ?", id);
+        break;
+      }
+      case "person remove": {
+        const { id, name, owner } = named(value("name"));
+        if (owner) throw new Error("The owner cannot be removed.");
+        if (value("sure") !== name) throw new Error(`Nothing was removed. To remove ${name}, type the name exactly as it is written.`);
+        const { library } = sql.exec("SELECT library FROM people WHERE id = ?", id).toArray()[0]!;
+        // First nobody can open the library, and the schedule no longer visits it. The name
+        // stays until the library is empty, so that the owner can try again if that fails.
+        sql.exec("DELETE FROM logins WHERE person = ?", id);
+        sql.exec("DELETE FROM accounts WHERE person = ?", id);
+        sql.exec("DELETE FROM links WHERE player = ? OR coach = ?", id, id);
+        sql.exec("DELETE FROM share_links WHERE library = ?", library);
+        return { erase: library };
+      }
+      default: throw new Error("This form is not known.");
+    }
+    return {};
+  } catch (err) {
+    return { problem: (err as Error).message };
+  }
 }
 
 export class Directory implements DurableObject {
@@ -170,6 +251,18 @@ const QUESTIONS = {
   owner: (sql: Sql): Entry | null => {
     const row = sql.exec("SELECT p.* FROM people p WHERE owner = 1 AND EXISTS (SELECT 1 FROM logins WHERE person = p.id)").toArray()[0];
     return row ? itself(sql, row) : null;
+  },
+  roster: (sql: Sql, email: string): Roster | null => {
+    const me = who(sql, email);
+    return me && roster(sql, me);
+  },
+  change: (sql: Sql, email: string, deed: string, form: Record<string, string>): { problem?: string; erase?: string } | null => {
+    const me = who(sql, email);
+    return me && change(sql, me, deed, form);
+  },
+  // After their library was emptied. Somebody who can still sign in is never forgotten.
+  forget: (sql: Sql, library: string): void => {
+    sql.exec("DELETE FROM people WHERE library = ? AND owner = 0 AND id NOT IN (SELECT person FROM logins)", library);
   },
   libraries,
   libraryOf,

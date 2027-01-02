@@ -17,12 +17,14 @@ const LONGEST_WAIT = 30 * 60;
 
 export class Library implements DurableObject {
   private readonly sql: Sql;
+  private readonly storage: DurableObjectStorage;
   private readonly collector: Collector;
   private readonly analysis: Analysis;
   private readonly runner: Runner;
   private readonly mcp: ReturnType<typeof createMcpHandler>;
 
   constructor(state: DurableObjectState, env: AppEnv) {
+    this.storage = state.storage;
     const sql: Sql = (this.sql = state.storage.sql);
     migrate(sql);
     migrateEditions(sql);
@@ -45,6 +47,11 @@ export class Library implements DurableObject {
     if (pathname === "/analysis") return this.analysis.fetch(request);
     const route = routeOf(pathname);
     if (route) return serve(this.sql, request, route, caller);
+    // The player was removed. The tables go too, so work that is still running cannot save anything.
+    if (pathname === "/erase") {
+      await this.storage.deleteAll();
+      return Response.json({ erased: true });
+    }
     await this.collector.collectDue();
     await this.runner.startIfNeeded();
     // An agent can find a new game between two visits, so the wait is never long.
