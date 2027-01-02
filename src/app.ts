@@ -100,7 +100,7 @@ const solveButton = (s: Shelf, puzzles: Trained[], query: string, dark = true): 
 export function homePage(s: Shelf, nonce: string): string {
   const [latest, ...older] = s.issues, waiting = s.puzzles.filter((p) => isDue(s, p));
   const next = [...(waiting.length ? waiting : s.puzzles)].sort((a, b) => progressOf(s, a).seen - progressOf(s, b).seen)[0];
-  return page("Front page", `<header class="stack"><div class="masthead">${PAPER}</div>${nav(s.player, "home", waiting.length)}<div class="dateline"><b>${esc(s.player)}</b><span>${s.issues.length} ${s.issues.length === 1 ? "analysis" : "analyses"}, ${plural(s.puzzles.length, "puzzle")}</span></div></header>
+  return page("Front page", `<header class="stack"><div class="masthead">${PAPER}</div>${nav(s.player, "home", waiting.length)}<div class="dateline"><b>${esc(s.player)}</b><span>${s.issues.length} ${s.issues.length === 1 ? "analysis" : "analyses"}, ${plural(s.puzzles.length, "puzzle")}</span><a href="/people">Accounts and coaches</a></div></header>
 <main class="front">
 <section class="stack g14"><b>Latest game analysis</b>
 ${latest ? `<h1 class="big"><a class="lead-link" href="${esc(editionPath(s.player, latest.no))}">${esc(latest.headline)}</a></h1><p>No. ${latest.no}, ${longDate(latest.date)}</p>

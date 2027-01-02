@@ -4,6 +4,7 @@
 
 import { withCaller } from "./caller.ts";
 import { type Act, directory, emailOf, type Entry } from "./directory.ts";
+import { people } from "./people.ts";
 import { callUpstream, UPSTREAM, type AppEnv } from "./upstream.ts";
 import { type Door, gate, newToken, respond } from "./web.ts";
 
@@ -302,6 +303,19 @@ export default {
     if (url.pathname === "/mcp" && request.method !== "OPTIONS") return mcp(request, env, ctx);
     // The analysis runner has a key of its own, which opens nothing else.
     if (url.pathname === "/analysis") return (await refuse(request, env, "ANALYSIS_KEY")) ?? analysis(request, env, url);
+    if (url.pathname === "/people") {
+      return people(request, {
+        email: () => emailOf(request, ctx.access),
+        roster: (email) => directory(env, "roster", email),
+        change: (email, deed, form) => directory(env, "change", email, deed, form),
+        async erase(library) {
+          const nobody = { player: "", accounts: [], own: true, by: "", players: [] };
+          const res = await visit(env, { library, caller: nobody }, new Request("https://library/erase", { method: "POST" }));
+          if (!res.ok) throw new Error(`The library answered ${res.status}.`);
+          await directory(env, "forget", library);
+        },
+      });
+    }
     // The pages need a sign-in or a share link. The key does not open them.
     const page = await gate(request, {
       player: async (player, act) => {

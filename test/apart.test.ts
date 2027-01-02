@@ -10,6 +10,7 @@ import { directory, memory, OWNER, signedIn } from "./fakes.ts";
 
 const ORIGIN = "https://app.test";
 let libraries: Map<string, { library: Library; sql: Sql; visits: string[] }>;
+let erased: string[] = [];
 let env: Parameters<typeof worker.fetch>[1], sql: Sql;
 let ann: Person, cy: Person, dan: Person;
 
@@ -17,7 +18,7 @@ const libraryNamed = (name: string) => {
   let found = libraries.get(name);
   if (!found) {
     const { sql } = memory();
-    found = { sql, visits: [], library: new Library({ storage: { sql, transactionSync: (work: () => void) => work() } } as unknown as DurableObjectState, {} as ConstructorParameters<typeof Library>[1]) };
+    found = { sql, visits: [], library: new Library({ storage: { sql, transactionSync: (work: () => void) => work(), deleteAll: async () => { erased.push(name); } } } as unknown as DurableObjectState, {} as ConstructorParameters<typeof Library>[1]) };
     libraries.set(name, found);
   }
   return found;
@@ -40,6 +41,7 @@ beforeEach(() => {
   mock.method(console, "error", () => {});
   globalThis.fetch = async () => { throw new TypeError("offline"); };
   libraries = new Map();
+  erased = [];
   const made = directory({ OWNER, CHESS_USERS: "bob1" });
   sql = made.sql;
   env = {
@@ -179,4 +181,88 @@ test("the schedule visits only libraries that are due, and trouble in one does n
   assert.deepEqual(visited(), all);
   await assert.rejects(tick(), /down/);
   assert.deepEqual(visited(), ["main"]);
+});
+
+const act = (email: string | null, deed: string, form: Record<string, string> = {}, origin = ORIGIN) =>
+  send(email, "/people", { method: "POST", headers: { origin }, body: new URLSearchParams({ do: deed, ...form }) });
+const people = async (email: string) => (await send(email, "/people")).text();
+const table = (name: string) => sql.exec(`SELECT * FROM ${name}`).toArray().map((row) => ({ ...row }));
+
+test("on the page of people, a player names accounts and chooses coaches", async () => {
+  assert.equal((await act("ann@example.com", "account add", { account: " Ann2 " })).status, 303);
+  assert.match(await people("ann@example.com"), /ann2<\/b>, waits for Bob/);
+  assert.equal(table("accounts").find((a) => a.account === "ann2")!.approved, 0);
+  assert.equal((await act("bob@example.com", "person approve", { account: "ann2" })).status, 303);
+  assert.equal(table("accounts").find((a) => a.account === "ann2")!.approved, 1);
+  // The accounts of others stay theirs, and the owner's own need no approval.
+  const taken = await act("ann@example.com", "account add", { account: "dan1" });
+  assert.equal(taken.status, 400);
+  assert.match(await taken.text(), /role="alert">This account already belongs/);
+  await act("ann@example.com", "account drop", { account: "dan1" });
+  assert.ok(table("accounts").some((a) => a.account === "dan1"));
+  await act("bob@example.com", "account add", { account: "bob2" });
+  assert.equal(table("accounts").find((a) => a.account === "bob2")!.approved, 1);
+
+  assert.equal((await act("ann@example.com", "coach link", { name: "Dan" })).status, 400);
+  assert.equal((await act("ann@example.com", "coach link", { name: "cy" })).status, 303);
+  assert.equal((await send("cy@example.com", "/paper/Ann/1")).status, 200);
+  assert.match(await people("cy@example.com"), /Players you coach[\s\S]*Ann/);
+  // Someone else cannot end it. The player can, and so can the coach.
+  await act("dan@example.com", "coach end", { name: "Cy" });
+  assert.equal(table("links").length, 1);
+  await act("ann@example.com", "coach end", { name: "Cy" });
+  assert.equal((await send("cy@example.com", "/paper/Ann/1")).status, 404);
+  await act("ann@example.com", "coach link", { name: "Cy" });
+  await act("cy@example.com", "player leave", { name: "Ann" });
+  assert.equal(table("links").length, 0);
+});
+
+test("only the owner lets people in, and sees who they are", async () => {
+  const eve = { name: "Eve", email: "eve@example.com", consent: "yes" };
+  const all = () => JSON.stringify(["people", "logins", "accounts", "links"].map(table));
+  await act("ann@example.com", "account add", { account: "ann2" });
+  const before = all();
+  for (const [deed, form] of Object.entries<Record<string, string>>({ "person add": eve, "person approve": { account: "ann2" }, "person refuse": { account: "ann2" }, "person coach": { name: "Ann", coach: "yes" }, "person remove": { name: "Dan", sure: "Dan" } })) {
+    assert.equal((await act("ann@example.com", deed, form)).status, 400, deed);
+    for (const email of ["eve@example.com", null]) assert.equal((await act(email, deed, form)).status, 403, deed);
+    assert.equal((await act("bob@example.com", deed, form, "https://evil.test")).status, 403, deed);
+  }
+  assert.equal(all(), before);
+  for (const name of ["Dan", "dan1", "Cy", "@example.com"]) assert.ok(!(await people("ann@example.com")).includes(name), name);
+  assert.ok((await people("bob@example.com")).includes("dan@example.com"));
+
+  assert.match(await (await act("bob@example.com", "person add", { ...eve, consent: "" })).text(), /parent/);
+  assert.equal((await send("eve@example.com", "/people")).status, 403);
+  assert.equal((await act("bob@example.com", "person add", eve)).status, 303);
+  assert.match(await people("eve@example.com"), /None yet/);
+  // The owner sees the person in the list, and still not the games.
+  assert.equal((await send("bob@example.com", "/paper/Ann/1")).status, 404);
+  assert.match(await (await act("bob@example.com", "person add", { name: "<b>", email: "x@example.com", consent: "yes" })).text(), /A name has/);
+});
+
+test("someone who stops being a coach loses the links for good", async () => {
+  linkCoach(sql, ann.id, "Cy");
+  await act("bob@example.com", "person coach", { name: "Cy" });
+  await act("bob@example.com", "person coach", { name: "Cy", coach: "yes" });
+  assert.equal((await send("cy@example.com", "/paper/Ann/1")).status, 404);
+});
+
+test("removing a person closes the way in first, and then deletes what was theirs", async () => {
+  linkCoach(sql, ann.id, "Cy");
+  await post("ann@example.com", "/paper/Ann/1/share");
+  const link = (await (await send("ann@example.com", "/paper/Ann/1")).text()).match(/\/s\/[A-Za-z0-9_-]{32}/)![0];
+  assert.equal((await act("bob@example.com", "person remove", { name: "Ann", sure: "ann" })).status, 400);
+  assert.equal((await act("bob@example.com", "person remove", { name: "Bob", sure: "Bob" })).status, 400);
+  assert.equal((await send("ann@example.com", "/paper")).status, 200);
+  // The library does not answer. Nobody can open it, and the owner can try again.
+  const { library } = libraryNamed(ann.id), works = library.fetch;
+  library.fetch = async () => { throw new Error("down"); };
+  assert.equal((await act("bob@example.com", "person remove", { name: "Ann", sure: "Ann" })).status, 500);
+  library.fetch = works;
+  assert.deepEqual([(await send("ann@example.com", "/paper")).status, (await send("cy@example.com", "/paper/Ann/1")).status, (await send(null, link)).status], [403, 404, 404]);
+  assert.match(await people("bob@example.com"), /not deleted yet/);
+  assert.equal((await act("bob@example.com", "person remove", { name: "Ann", sure: "Ann" })).status, 303);
+  assert.deepEqual(erased, [ann.id]);
+  assert.ok(!(await people("bob@example.com")).includes("Ann"));
+  assert.ok(!["people", "logins", "accounts", "links", "share_links"].some((name) => JSON.stringify(table(name)).includes(ann.id)));
 });

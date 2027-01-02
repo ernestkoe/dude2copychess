@@ -408,9 +408,9 @@ ${body}
 </html>
 `;
 
-export const messagePage = (title: string, text: string): string => document_(`${SHORT}, ${esc(title)}`,
+export const messagePage = (title: string, text: string, more = ""): string => document_(`${SHORT}, ${esc(title)}`,
   `<header><div class="masthead">${PAPER}</div><div class="dateline"></div></header>
-<main class="stack g14"><h1>${esc(title)}</h1><p class="serif story">${esc(text)}</p></main>`);
+<main class="stack g14"><h1>${esc(title)}</h1><p class="serif story">${esc(text)}</p>${more}</main>`);
 
 const KICKERS: Record<string, string> = { weakness: "This also costs you points", "weaker sign": "We are less sure of this one", strength: "What you do well", note: "Also in these games" };
 
