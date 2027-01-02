@@ -40,7 +40,7 @@ export interface AccountStatus {
 }
 
 export class Collector {
-  readonly accounts: string[];
+  accounts: string[] = [];
   private readonly sql: Sql;
   private readonly transaction: (work: () => void) => void;
   private readonly env: AppEnv;
@@ -51,8 +51,19 @@ export class Collector {
     this.sql = sql;
     this.transaction = transaction;
     this.env = env;
-    this.accounts = [...new Set((env.CHESS_USERS ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean))];
-    for (const account of this.accounts) sql.exec("INSERT OR IGNORE INTO accounts (account) VALUES (?)", account);
+  }
+
+  // The directory has the list, so it comes with each request.
+  use(accounts: string[]): void {
+    for (const account of accounts) {
+      if (!this.accounts.includes(account)) this.sql.exec("INSERT OR IGNORE INTO accounts (account) VALUES (?)", account);
+    }
+    this.accounts = accounts;
+  }
+
+  // When the next check is due, or null if there is nothing to collect.
+  next(): number | null {
+    return this.accounts.length ? Math.min(...this.accounts.map((account) => this.status(account).next_check)) : null;
   }
 
   status(account: string): AccountStatus {

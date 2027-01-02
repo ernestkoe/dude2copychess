@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addPerson, approveAccount, claimAccount, endLink, linkCoach, open, personOf, setOwner, who, type Act } from "../src/directory.ts";
+import { addPerson, approveAccount, claimAccount, endLink, emailOf, linkCoach, open, setOwner, who, type Act } from "../src/directory.ts";
 import { directory, OWNER, signedIn } from "./fakes.ts";
 
 const ACTS: Act[] = ["read", "add", "own"];
@@ -59,13 +59,12 @@ test("names, addresses and accounts belong to one person, and only coaches can b
 });
 
 test("only an address that Access has checked says who is asking", async () => {
-  const env = { DIRECTORY: directory().binding } as unknown as Parameters<typeof personOf>[1];
   const token = (claims: object) => ({ "cf-access-jwt-assertion": `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s` });
-  const ask = async (access: ExecutionContext["access"], headers = {}) => (await personOf(new Request("https://x.test", { headers }), env, access))?.name ?? null;
+  const ask = async (access: ExecutionContext["access"], headers = {}) => emailOf(new Request("https://x.test", { headers }), access);
   const broken = { aud: "app", getIdentity: async () => { throw new Error("down"); } } as unknown as ExecutionContext["access"];
   assert.equal(await ask(undefined, token({ email: "bob@example.com" })), null);
-  assert.equal(await ask(signedIn().access), "Bob");
-  assert.equal(await ask(signedIn("eve@example.com").access, token({ email: "bob@example.com" })), null);
-  assert.equal(await ask(broken, token({ email: "bob@example.com", name: "Bób" })), "Bob");
+  assert.equal(await ask(signedIn().access), "bob@example.com");
+  assert.equal(await ask(signedIn("eve@example.com").access, token({ email: "bob@example.com" })), "eve@example.com");
+  assert.equal(await ask(broken, token({ email: "bob@example.com", name: "Bób" })), "bob@example.com");
   for (const headers of [{}, token({}), token({ email: 1 }), { "cf-access-jwt-assertion": "x" }]) assert.equal(await ask(broken, headers), null);
 });

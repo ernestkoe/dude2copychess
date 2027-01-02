@@ -2,6 +2,7 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { Library } from "../src/library.ts";
+import { from } from "./fakes.ts";
 import { clocksAt, halfOf } from "../src/habits.ts";
 
 // 120 games of one line, in which Bob plays 3. Ng5 too fast and loses a knight
@@ -35,7 +36,7 @@ before(() => {
     return { toArray: () => rows };
   };
   library = new Library({ storage: { sql: { exec }, transactionSync: (work: () => void) => work() } } as unknown as DurableObjectState,
-    { CHESS_USERS: "bob, bobby" } as unknown as ConstructorParameters<typeof Library>[1]);
+    {} as unknown as ConstructorParameters<typeof Library>[1]);
   for (let i = 0; i < 121; i++) {
     const white = i % 3 !== 0, result = white ? (i % 5 ? "loss" : "win") : "loss", id = idOf(i);
     insert("games", {
@@ -49,8 +50,9 @@ before(() => {
   }
 });
 
+const call = (request: Request) => library.fetch(from(request, { accounts: ["bob", "bobby"] }));
 async function rpc(method: string, params: unknown, version = "2025-06-18") {
-  const res = await library.fetch(new Request("https://library/mcp", {
+  const res = await call(new Request("https://library/mcp", {
     method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": version },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   }));
@@ -120,7 +122,6 @@ const edition = (head = "You give back won games.") => ({
 test("editions get the next number, are filled in, and cannot be changed", async () => {
   const save = (args: Record<string, unknown> = {}) => tool("save_edition", { ...PERIOD, date: "2026-12-31", edition: edition(), ...args });
   assert.deepEqual((await tool("read_editions")).editions, []);
-  assert.match(await save(), /give their name/);
   assert.match(await save({ player: "Bob", to: "2027-01-05" }), /after the date/);
   assert.match(await save({ player: "Bob", edition: { ...edition(), positions: [{ game: idOf(1), played: "9. Qh5" }] } }), /no marked move/);
   assert.match(await save({ player: "Bob", edition: { ...edition(), lead: { ...edition().lead, parts: [{ title: "x", you: [5, 1, 1, 1], opponents: [1, 1, 0, 0] }] } } }), /sum/);
@@ -226,10 +227,10 @@ test("an analysis takes its examples only from its own kind of games", async () 
 test("the steps are there as a skill and as a tool, and say the same", async () => {
   const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} } };
   const call = async (method: string, params: object = {}) => {
-    const res = await library.fetch(new Request("https://library/mcp", {
+    const res = await library.fetch(from(new Request("https://library/mcp", {
       method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...("uri" in params ? { "mcp-name": String(params.uri) } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, ...meta } }),
-    }));
+    })));
     const body = await res.text();
     return JSON.parse(body.match(/^data: (.*)$/m)?.[1] ?? body);
   };

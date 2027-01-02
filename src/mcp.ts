@@ -4,10 +4,11 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { memorySkillFiles, SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import { z } from "zod";
+import type { Caller } from "./caller.ts";
 import { KINDS, PHASES, SEVERITIES, waiting } from "./analysis.ts";
 import { complete, MOST_CHECKED, questionsOf, toCheck } from "./checklist.ts";
 import type { Collector } from "./collector.ts";
-import { draft, list, MOST_LISTED, playerOf, read, save } from "./editions.ts";
+import { draft, list, MOST_LISTED, read, save } from "./editions.ts";
 import type { Sql, Value } from "./games.ts";
 import { explore, leads, load, restarts, test, unknown } from "./habits.ts";
 import { explain, ideasOf } from "./ideas.ts";
@@ -131,13 +132,25 @@ type Period = { accounts?: string[] | undefined; from: string; to: string; time_
 
 let skills: Promise<SkillCatalog> | undefined;
 
-export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, origin: string): Promise<McpServer> {
+export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, origin: string, caller: Caller): Promise<McpServer> {
   skills ??= SkillCatalog.load(memorySkillFiles({ "make-edition/SKILL.md": SKILL }), { strict: true });
-  const server = new McpServer({ name: "dude2copychess", version: "1.1.0" }, { instructions: INSTRUCTIONS, extensions: [await skills] });
+  const [me, ...others] = caller.players;
+  const several = others.length === 0 ? "" : `
+The person you work for is ${me}, who coaches ${others.join(", ")}. Give a tool the \`player\` whose games it is about. "The owner" in the tools means that player.
+An analysis for a player is saved with the coach's name on it.`;
+  const server = new McpServer({ name: "dude2copychess", version: "1.1.0" }, { instructions: INSTRUCTIONS + several, extensions: [await skills] });
+
+  // The Worker reads `player` and opens that player's library. So it is described here for
+  // every tool, but the tools have no use for it: this library has one player only.
+  const registerTool: McpServer["registerTool"] = (name: string, config: any, work: any) => server.registerTool(name, {
+    ...config, ...(caller.players.length > 1 && { inputSchema: config.inputSchema.extend({
+      player: z.string().optional().describe(`Whose games: ${caller.players.join(", ")}. Leave out for ${me}.`),
+    }) }),
+  }, work);
 
   // Picks the accounts and looks for new games, so an agent sees a game that just ended.
   const ready = async (account: string | undefined): Promise<string[]> => {
-    if (collector.accounts.length === 0) throw new Error("The owner has not set CHESS_USERS, so no games are collected.");
+    if (collector.accounts.length === 0) throw new Error(`No chess.com accounts are collected for ${caller.player} yet.`);
     if (account && !collector.accounts.includes(account.toLowerCase())) {
       throw new Error(`No games are collected for "${account}". Accounts: ${collector.accounts.join(", ")}.`);
     }
@@ -166,7 +179,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     return games > 0 ? { games_not_analyzed_yet: games, ...(problem && { analysis_problem: `The analysis could not be started. ${problem}.` }) } : {};
   };
 
-  server.registerTool("find_games", {
+  registerTool("find_games", {
     title: "Find games",
     description: "Lists games that match, newest first, without the moves. Returns the total and one page. Read the moves with get_games.",
     inputSchema: z.object({
@@ -189,7 +202,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     return answer({ total, ...(games.length > 0 && next < total && { next_offset: next }), ...warnings(accounts), games });
   });
 
-  server.registerTool("get_games", {
+  registerTool("get_games", {
     title: "Read games",
     description: "Returns the full PGN of up to 10 games, by the ids from find_games.",
     inputSchema: z.object({
@@ -205,7 +218,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     return answer([...games, ...(missing.length > 0 ? [`; Not found: ${missing.join(", ")}`] : [])].join("\n\n"));
   });
 
-  server.registerTool("summarize_games", {
+  registerTool("summarize_games", {
     title: "Summarize games",
     description: "Counts wins, losses and draws of the games that match, in total or per group. Use this for questions about results, openings, opponents or trends.",
     inputSchema: z.object({
@@ -234,7 +247,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     return answer({ ...warnings(accounts), total, ...(groups.length > limit && { more_groups: true }), groups: groups.slice(0, limit) });
   });
 
-  server.registerTool("get_analysis", {
+  registerTool("get_analysis", {
     title: "Read analyzed games",
     description: `Returns up to 5 games as PGN with Stockfish's analysis, by the ids from find_games. [%eval] is the score after each move in pawns, where plus is good for White and #3 is mate in 3. Inaccuracies ($6), mistakes ($2) and blunders ($4) of both players have the better line in brackets.`,
     inputSchema: z.object({
@@ -255,7 +268,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     }).join("\n\n"));
   });
 
-  server.registerTool("find_mistakes", {
+  registerTool("find_mistakes", {
     title: "Find mistakes",
     description: `Lists single moves that Stockfish marked, from the games that match, with the better line. Scores are in pawns from the side of the player who moved. win_drop is how many percentage points the chance to win fell. played_line shows how the move is punished. clock and spent are seconds.`,
     inputSchema: z.object({
@@ -283,7 +296,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     return answer({ total, ...(mistakes.length > 0 && next < total && { next_offset: next }), ...warnings(accounts), ...backlog(accounts), mistakes });
   });
 
-  server.registerTool("summarize_mistakes", {
+  registerTool("summarize_mistakes", {
     title: "Summarize mistakes",
     description: `Counts the moves that Stockfish marked, in total or per group. Use this to find habits. When grouped by something about the game, such as opening, "games" counts all analyzed games in the group. When grouped by something about the move, such as phase or kind, it counts only the games with such a move. average_loss is in hundredths of a pawn per move, for all moves of the owner.`,
     inputSchema: z.object({
@@ -365,14 +378,14 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     };
   };
 
-  server.registerTool("edition_guide", {
+  registerTool("edition_guide", {
     title: "How to make a game analysis",
     description: "Read this first when someone asks for a game analysis, an edition, a chess report, a player profile, or what to work on next. Gives the choices, the steps, the rules and what the numbers mean. Not needed if you have loaded the make-edition skill.",
     inputSchema: z.object({}),
     annotations: READ_ONLY,
   }, async () => answer(SKILL.replace(/^---[^]*?---\s*/, "")));
 
-  server.registerTool("edition_numbers", {
+  registerTool("edition_numbers", {
     title: "Numbers for a game analysis",
     description: "The results of the newest games, or of one period. Without dates, it takes the last 10 games and also lists them one by one, with the biggest lead and the least time left in seconds. If the player has a thinking checklist, it gives that too, with the mistakes to check against it. puzzles_to_explain has the puzzles from these games, and ideas has the ideas to explain them with. Gives the record, openings, rating by month, what happens after a clear lead (3 pawns or more) for the player and for the opponents, and games started soon after the last one. Records are [games, won, drawn, lost].",
     inputSchema: z.object({
@@ -387,14 +400,14 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     const s = from && to ? scope(accounts, { from, to, time_class }) : only(accounts, newest(accounts, time_class, last ?? DEFAULT_GAMES), time_class);
     const { games, cut } = load(sql, s, []);
     const listed = from ? null : oneByOne(s, games);
-    const questions = listed && listed.length <= MOST_CHECKED ? questionsOf(sql, playerOf(sql, accounts)) : null;
+    const questions = listed && listed.length <= MOST_CHECKED ? questionsOf(sql, caller.player) : null;
     const checks = questions && { checklist: { questions, mistakes_to_check: toCheck(sql, accounts, listed!.map((g) => g.game)) } };
     const puzzles = puzzlesOf(sql, s).map(({ id, url, line, san, before, score, clock, ...p }) => ({ puzzle: id, ...p, answer: san }));
-    const explained = puzzles.length > 0 && { ideas: ideasOf(sql, playerOf(sql, accounts)), puzzles_to_explain: puzzles };
+    const explained = puzzles.length > 0 && { ideas: ideasOf(sql, caller.player), puzzles_to_explain: puzzles };
     return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), ...numbers(accounts, s), ...(listed && { games: listed }), ...checks, ...explained, analyzed_games: games.length, clear_leads: leads(games), breaks: restarts(games) });
   });
 
-  server.registerTool("explore_habits", {
+  registerTool("explore_habits", {
     title: "Look for habits",
     description: "Scans hundreds of kinds of moves and games for habits that cost or gain points, in only one half of the games. The other half is kept aside for test_habits. Many results are luck, so never report them without a test. Use the habit names as they are in test_habits. \"names\" has every name, also of habits that don't stand out, without saying how strong they are. Two kinds of move can be joined, as in \"moves 1-10 & under 5 s\".",
     inputSchema: z.object(period),
@@ -406,7 +419,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     return answer({ ...warnings(accounts), ...missing(s), ...cutNote(cut), games_explored: first.length, games_kept_aside: games.length - first.length, ...explore(first) });
   });
 
-  server.registerTool("test_habits", {
+  registerTool("test_habits", {
     title: "Test habits",
     description: "Tests habits from explore_habits on the games that were kept aside, and gives a verdict for each: printed, watching or left out. Use the same accounts, dates and time class as in explore_habits. Call it once, with all your guesses.",
     inputSchema: z.object({
@@ -432,17 +445,16 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     });
   });
 
-  server.registerTool("save_edition", {
+  registerTool("save_edition", {
     title: "Save a game analysis",
     description: "Saves a finished game analysis (an edition) for good, and gives it the next number. Give either edition.games or the dates from and to. It cannot be changed or deleted afterwards, so call this once, when the text is final. The record, openings, ratings, positions and puzzles are added from the stored games. Follow edition_guide first.",
     inputSchema: z.object({
       ...period, from: period.from.optional(), to: period.to.optional(),
-      player: z.string().trim().min(1).max(60).optional().describe("The player's name. Needed only for their first edition."),
       date: day.optional().describe("The date on the edition. Leave out for today (UTC)."),
       edition: draft,
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, async ({ accounts: asked, player: name, date = new Date().toISOString().slice(0, 10), edition, from, to, time_class }) => {
+  }, async ({ accounts: asked, date = new Date().toISOString().slice(0, 10), edition, from, to, time_class }) => {
     const stories = edition.games;
     if (stories ? from || to : !from || !to) throw new Error("Give either edition.games, or both from and to.");
     const accounts = await accountsOf(asked);
@@ -454,8 +466,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     const checked = edition.checklist && complete(edition.checklist, toCheck(sql, accounts, listed!.map((row) => row.game)));
     const dates = { from: from ?? listed!.at(-1)!.ended_at.slice(0, 10) as string, to: to ?? listed![0]!.ended_at.slice(0, 10) as string, time_class };
     if (dates.to > date) throw new Error("The period cannot end after the date of the edition.");
-    const player = playerOf(sql, accounts) ?? name;
-    if (!player) throw new Error("This is the player's first edition, so give their name as player.");
+    const { player } = caller;
     const { record, ...all } = numbers(accounts, s);
     // Openings and ratings by month say nothing about a few games. The list has both for each game.
     const rest = listed ? { openings: [], ratings: [], games: listed } : all;
@@ -479,47 +490,39 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     const { puzzle_ideas, ...told } = edition, found = puzzlesOf(sql, s);
     const puzzles = puzzle_ideas ? explain(puzzle_ideas, found, ideasOf(sql, player)) : { puzzles: found };
     const { no, repeated } = save(sql, player, accounts, date, edition, (number) => ({
-      player, no: number, date, accounts, period: dates, record, ...told, ...rest, ...(checked && { checklist: checked }),
+      player, no: number, date, ...(!caller.own && { by: caller.by }), accounts, period: dates, record, ...told, ...rest, ...(checked && { checklist: checked }),
       lead: withGame(edition.lead), briefs: edition.briefs.map(withGame), positions, ...puzzles,
     }));
     return answer({ saved: true, player, no, date, page: origin + editionPath(player, no), ...(repeated && { note: "This edition was saved before, so no new one was made." }) });
   });
 
-  server.registerTool("read_editions", {
+  registerTool("read_editions", {
     title: "Read editions",
     description: "Without a number, lists the saved editions, newest first. With a number, returns that edition in full.",
     inputSchema: z.object({
       no: z.number().int().min(1).optional(),
-      player: z.string().optional().describe("Needed only if there are editions of more than one player"),
     }),
     annotations: READ_ONLY,
-  }, async ({ no, player }) => {
-    const editions = list(sql, player);
+  }, async ({ no }) => {
+    const editions = list(sql, caller.player);
     if (no === undefined) return answer({ editions: editions.map((e) => ({ ...e, page: origin + editionPath(e.player, e.no) })) });
-    const players = [...new Set(editions.map((e) => e.player))];
-    if (players.length > 1) throw new Error(`Give the player too: ${players.join(", ")}.`);
-    const edition = players[0] === undefined ? null : read(sql, players[0], no);
+    const edition = read(sql, caller.player, no);
     if (!edition) throw new Error(`There is no edition ${no}.`);
     // They are on the page, and would make a long answer much longer.
     const { puzzles, ...rest } = edition;
     return answer({ ...rest, ...(Array.isArray(puzzles) && { puzzles: puzzles.length }) });
   });
 
-  server.registerTool("read_puzzles", {
+  registerTool("read_puzzles", {
     title: "Read puzzles",
     description: "The puzzles kept in the saved editions, oldest edition first, for a puzzle trainer. Each opens at before with the opponent's last move, and line is the answer. ideas says what each idea means. Editions can share games, so the same puzzle id can come more than once. If more is true, ask again with after set to the highest no you got.",
     inputSchema: z.object({
       after: z.number().int().min(0).default(0).describe("Only editions with a higher number than this"),
-      player: z.string().optional().describe("Needed only if there are editions of more than one player"),
     }),
     annotations: READ_ONLY,
-  }, async ({ after, player }) => {
-    const players = [...new Set(list(sql, player).map((e) => e.player))];
-    if (players.length > 1) throw new Error(`Give the player too: ${players.join(", ")}.`);
-    return answer(players[0] === undefined ? { more: false, analyses: [] } : { player: players[0], ...savedPuzzles(sql, players[0], after) });
-  });
+  }, async ({ after }) => answer({ player: caller.player, ...savedPuzzles(sql, caller.player, after) }));
 
-  server.registerTool("collection_status", {
+  registerTool("collection_status", {
     title: "Collection status",
     description: "Shows the owner's accounts, how many games are stored and analyzed, and when chess.com was last and will next be checked.",
     inputSchema: z.object({}),
@@ -534,7 +537,7 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     }),
     last_analysis_started: iso(runner.status().started_at),
     ...(runner.status().problem && { analysis_problem: runner.status().problem }),
-    ...(collector.accounts.length > 0 ? warnings(collector.accounts) : { warnings: ["The owner has not set CHESS_USERS, so no games are collected."] }),
+    ...(collector.accounts.length > 0 ? warnings(collector.accounts) : { warnings: [`No chess.com accounts are collected for ${caller.player} yet.`] }),
   }));
 
   return server;

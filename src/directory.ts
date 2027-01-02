@@ -2,6 +2,7 @@
 // linked to which player. It holds no games. Each player's games are in a library of
 // their own, and `open` is the only way to learn which one.
 
+import type { Caller } from "./caller.ts";
 import type { Sql } from "./games.ts";
 import type { AppEnv } from "./upstream.ts";
 
@@ -14,8 +15,10 @@ export function migrateDirectory(sql: Sql): void {
   sql.exec(`
     CREATE TABLE IF NOT EXISTS people (
       id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, library TEXT NOT NULL UNIQUE,
-      owner INTEGER NOT NULL DEFAULT 0, coach INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL
+      owner INTEGER NOT NULL DEFAULT 0, coach INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL,
+      next_visit INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS share_links (token TEXT PRIMARY KEY, library TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS logins (email TEXT PRIMARY KEY, person TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS accounts (
       account TEXT PRIMARY KEY, person TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0
@@ -60,6 +63,45 @@ export function open(sql: Sql, me: string, player: string, act: Act): string | n
   const linked = sql.exec(
     "SELECT 1 FROM links l JOIN people c ON c.id = l.coach WHERE l.player = ? AND l.coach = ? AND c.coach = 1", row.id, me).toArray();
   return linked.length > 0 ? row.library : null;
+}
+
+// A library, and what to tell it about the person who asks.
+export interface Entry { library: string; caller: Caller }
+
+const accountsOf = (sql: Sql, id: string): string[] =>
+  sql.exec("SELECT account FROM accounts WHERE person = ? AND approved = 1 ORDER BY account", id).toArray().map((row) => row.account);
+
+// Without a player, a person enters their own library.
+export function enter(sql: Sql, me: Person, player: string | null, act: Act): Entry | null {
+  const library = open(sql, me.id, player ?? me.name, act);
+  if (library === null) return null;
+  const whose = sql.exec("SELECT id, name FROM people WHERE library = ?", library).toArray()[0]!;
+  const coached = me.coach ? sql.exec("SELECT p.name FROM links l JOIN people p ON p.id = l.player WHERE l.coach = ? ORDER BY p.name", me.id).toArray().map((row) => row.name as string) : [];
+  return { library, caller: { player: whose.name, accounts: accountsOf(sql, whose.id), own: whose.id === me.id, by: me.name, players: [me.name, ...coached] } };
+}
+
+// For work that no person asked for: collecting, and handing out games to analyze.
+function itself(sql: Sql, { id, name, library }: Record<string, any>): Entry {
+  return { library, caller: { player: name, accounts: accountsOf(sql, id), own: true, by: name, players: [name] } };
+}
+
+// The libraries that collect games. With a time, only those that are due by then.
+export const libraries = (sql: Sql, dueBy?: number): Entry[] => sql.exec(
+  `SELECT * FROM people p WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.person = p.id AND a.approved = 1)
+   ${dueBy === undefined ? "" : "AND next_visit <= ?"} ORDER BY next_visit, id`, ...(dueBy === undefined ? [] : [dueBy]),
+).toArray().map((row) => itself(sql, row));
+
+export function libraryOf(sql: Sql, account: string): Entry | null {
+  const row = sql.exec("SELECT p.* FROM accounts a JOIN people p ON p.id = a.person WHERE a.account = ? AND a.approved = 1", account.toLowerCase()).toArray()[0];
+  return row ? itself(sql, row) : null;
+}
+
+// A share link says which library it is in. The library still decides if it works. Links
+// from before there were other people are all the owner's.
+export function shared(sql: Sql, token: string): Entry | null {
+  const row = sql.exec("SELECT p.* FROM share_links s JOIN people p ON p.library = s.library WHERE s.token = ?", token).toArray()[0]
+    ?? sql.exec("SELECT * FROM people WHERE owner = 1").toArray()[0];
+  return row ? itself(sql, row) : null;
 }
 
 // Names appear in addresses, so they stay short and plain.
@@ -111,15 +153,43 @@ export class Directory implements DurableObject {
     state.storage.transactionSync(() => setOwner(this.sql, env.OWNER, env.CHESS_USERS));
   }
 
-  // Only the Worker can reach this. It asks who an email address belongs to.
+  // Only the Worker can reach this. Each question is one of the names below.
   async fetch(request: Request): Promise<Response> {
-    return Response.json(who(this.sql, await request.text()));
+    const { ask, args } = await request.json<{ ask: keyof Questions; args: unknown[] }>();
+    return Response.json((QUESTIONS[ask] as (sql: Sql, ...args: unknown[]) => unknown)(this.sql, ...args) ?? null);
   }
 }
 
+const QUESTIONS = {
+  // For someone who signed in. Null if the owner has not let them in.
+  enter: (sql: Sql, email: string, player: string | null, act: Act): { entry: Entry | null; players: string[] } | null => {
+    const me = who(sql, email);
+    return me && { entry: enter(sql, me, player, act), players: enter(sql, me, null, "read")!.caller.players };
+  },
+  // For the access key, which is the owner's.
+  owner: (sql: Sql): Entry | null => {
+    const row = sql.exec("SELECT p.* FROM people p WHERE owner = 1 AND EXISTS (SELECT 1 FROM logins WHERE person = p.id)").toArray()[0];
+    return row ? itself(sql, row) : null;
+  },
+  libraries,
+  libraryOf,
+  shared,
+  addShare: (sql: Sql, token: string, library: string): void => { sql.exec("INSERT INTO share_links (token, library) VALUES (?, ?)", token, library); },
+  visitAt: (sql: Sql, library: string, at: number): void => { sql.exec("UPDATE people SET next_visit = ? WHERE library = ?", at, library); },
+};
+type Questions = typeof QUESTIONS;
+type Rest<F> = F extends (sql: Sql, ...args: infer A) => unknown ? A : never;
+
+export async function directory<Q extends keyof Questions>(env: AppEnv, ask: Q, ...args: Rest<Questions[Q]>): Promise<ReturnType<Questions[Q]>> {
+  const res = await env.DIRECTORY.get(env.DIRECTORY.idFromName("main")).fetch("https://directory/", { method: "POST", body: JSON.stringify({ ask, args }) });
+  if (!res.ok) throw new Error(`The directory answered ${res.status}.`);
+  return res.json();
+}
+
 // The email address that Cloudflare Access has checked. Without ctx.access nobody has
-// signed in, and the header could come from anyone, so it is not read then.
-async function emailOf(request: Request, access: ExecutionContext["access"]): Promise<string | null> {
+// signed in, and the header could come from anyone, so it is not read then. To sign in
+// some other way, change only this.
+export async function emailOf(request: Request, access: ExecutionContext["access"]): Promise<string | null> {
   if (!access) return null;
   const identity = await access.getIdentity().catch(() => undefined);
   if (identity?.email) return identity.email;
@@ -130,13 +200,4 @@ async function emailOf(request: Request, access: ExecutionContext["access"]): Pr
   } catch {
     return null;
   }
-}
-
-// Who is asking, or null for everyone that the owner has not let in.
-export async function personOf(request: Request, env: AppEnv, access: ExecutionContext["access"]): Promise<Person | null> {
-  const email = await emailOf(request, access);
-  if (!email) return null;
-  const res = await env.DIRECTORY.get(env.DIRECTORY.idFromName("main")).fetch("https://directory/who", { method: "POST", body: email });
-  if (!res.ok) throw new Error(`The directory answered ${res.status}.`);
-  return res.json<Person | null>();
 }
