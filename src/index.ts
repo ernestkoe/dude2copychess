@@ -2,9 +2,11 @@
 // Any client may use it, if it sends the access key.
 // Not affiliated with chess.com.
 
+import { personOf } from "./directory.ts";
 import { callUpstream, UPSTREAM, type AppEnv } from "./upstream.ts";
-import { gate, respond } from "./web.ts";
+import { gate, respond, routeOf } from "./web.ts";
 
+export { Directory } from "./directory.ts";
 export { Library } from "./library.ts";
 
 // The Workers free plan allows 50 outgoing calls per request. Staying at 40
@@ -94,6 +96,17 @@ async function refuse(request: Request, env: AppEnv, name: "ACCESS_KEY" | "ANALY
 // give another group its own.
 function library(env: AppEnv): DurableObjectStub {
   return env.LIBRARY.get(env.LIBRARY.idFromName("main"));
+}
+
+// Every game so far is the owner's, so for now a signed-in person must be the owner.
+// A directory that fails lets nobody in.
+async function isOwner(request: Request, env: AppEnv, ctx: ExecutionContext): Promise<boolean> {
+  try {
+    return (await personOf(request, env, ctx.access))?.owner === true;
+  } catch (err) {
+    console.error(JSON.stringify({ message: "could not tell who signed in", error: String(err) }));
+    return false;
+  }
 }
 
 async function passThrough(request: Request, env: AppEnv, url: URL): Promise<Response> {
@@ -220,19 +233,21 @@ export default {
     if (url.pathname === "/mcp" && request.method !== "OPTIONS") {
       // Cloudflare sets ctx.access only after Cloudflare Access has let the person in.
       // Without Access, the key is the only way in.
+      if (ctx.access && !(await isOwner(request, env, ctx))) return json({ error: "You are signed in, but the owner has not added you." }, 403);
       const refusal = ctx.access ? null : await refuse(request, env);
       return refusal ?? library(env).fetch(request);
     }
     // The analysis runner has a key of its own, which opens nothing else.
     if (url.pathname === "/analysis") return (await refuse(request, env, "ANALYSIS_KEY")) ?? library(env).fetch(request);
     // The pages need the owner's sign-in or a share link. The key does not open them.
-    const page = await gate(request, !!ctx.access, () => library(env));
+    const owner = !!routeOf(url.pathname) || url.pathname === "/" ? await isOwner(request, env, ctx) : false;
+    const page = await gate(request, owner, () => library(env));
     if (page) return page;
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text("Read-only: use GET.\n", 405, { allow: "GET, HEAD, OPTIONS" });
     }
-    if (url.pathname === "/") return ctx.access ? respond(request, 302, null, { location: "/paper" }) : text(help(url.origin));
+    if (url.pathname === "/") return owner ? respond(request, 302, null, { location: "/paper" }) : text(help(url.origin));
     const refusal = await refuse(request, env);
     if (refusal) return refusal;
     try {

@@ -1,6 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.ts";
+import { directory, signedIn } from "./fakes.ts";
 
 type Reply = () => Response;
 let calls: { url: string; init: RequestInit & { headers: Record<string, string> } }[];
@@ -22,6 +23,7 @@ beforeEach(() => {
   calls = []; routes = {}; library = []; context = {} as ExecutionContext;
   env = {
     ACCESS_KEY: KEY,
+    DIRECTORY: directory().binding,
     LIBRARY: {
       idFromName: (name: string) => name,
       get: () => ({ fetch: async (...args: [string | Request, RequestInit?]) => { library.push(new Request(...args)); return new Response("library"); } }),
@@ -195,11 +197,25 @@ test("the MCP server needs the key or a Cloudflare Access sign-in", async () => 
   }
   assert.equal(library.length, 0);
   assert.equal(await (await get("/mcp", { method: "POST" })).text(), "library");
-  context = { access: { aud: "app" } } as unknown as ExecutionContext;
+  context = signedIn();
   assert.equal(await (await bare("/mcp", { method: "POST" })).text(), "library");
   // A sign-in opens only the MCP server.
   assert.equal((await bare("/pub/player/bob")).status, 401);
   assert.equal(library.length, 2);
+});
+
+test("signed in is not enough: the owner must have let the person in, and a broken directory lets nobody in", async () => {
+  const closed = async () => {
+    const answers = [await bare("/mcp", { method: "POST" }), await get("/mcp", { method: "POST" }), ...await Promise.all(OWNER_PATHS.map((path) => bare(path)))];
+    assert.deepEqual([...new Set(answers.map((res) => res.status))], [403]);
+    assert.equal((await bare("/")).headers.get("location"), null);
+    assert.equal(library.length, 0);
+  };
+  context = signedIn("eve@example.com");
+  await closed();
+  context = signedIn();
+  env = { ...env, DIRECTORY: { idFromName: () => "", get: () => ({ fetch: async () => { throw new Error("down"); } }) } } as unknown as typeof env;
+  await closed();
 });
 
 test("strangers cannot start a collection", async () => {
@@ -211,7 +227,7 @@ test("strangers cannot start a collection", async () => {
 });
 
 const forged = { "cf-access-jwt-assertion": "x", "cf-access-authenticated-user-email": "me@example.com", cookie: "CF_Authorization=x" };
-const signIn = () => { context = { access: { aud: "app" } } as unknown as ExecutionContext; };
+const signIn = () => { context = signedIn(); };
 const TOKEN = "Ab3_-".repeat(6) + "xy";
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const OWNER_PATHS = ["/paper", "/paper/", "/paper/Bob/1", "/paper/Bob/1/", "/paper/Bob/1/share", "/paper/Bob/1/unshare", "/paper/%zz/1", "/paper/other"];
