@@ -190,6 +190,8 @@ Access then guards `/mcp` in place of the key. The key still guards the games.
 
 A person must pass two checks. Cloudflare Access checks their email address, and the Worker then looks it up in its own list of people, in [`src/directory.ts`](src/directory.ts). For now that list holds only the owner, from the secret `OWNER`.
 
+Each person has a library of their own: a separate database with only their games, analyses, puzzles and progress. The Worker opens one only after the list says that this person may. A coach can read the library of a player who is linked to them, and save analyses there under the coach's own name. Only the player can solve puzzles for the record, share an analysis or switch a link off. [`test/apart.test.ts`](test/apart.test.ts) tries every page, tool and link as each kind of person.
+
 If you let Access guard the whole Worker, a scheduled job cannot sign in. Add an Access application for the path `analysis` with a **Bypass** policy for everyone. The Worker still refuses requests without the analysis key.
 
 ### Protect the page

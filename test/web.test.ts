@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
 import { Library } from "../src/library.ts";
-import { directory, signedIn as access } from "./fakes.ts";
+import { directory, from, signedIn as access } from "./fakes.ts";
 
 // The Worker in front of a real library, with invented editions.
 let db: DatabaseSync, library: Library;
@@ -48,12 +48,10 @@ test("with no edition yet, the page says how to make one", async () => {
 });
 
 test("the front page leads with the edition saved last, and each has its address", async () => {
-  save("Zed Smith", 1, "Headline of Zed.", 300);
   save("Bob", 1, "Headline of the first.", 100);
   save("Bob", 2, "Headline of the second.", 200);
-  for (const path of ["/paper", "/paper/"]) assert.match(await (await owner(path)).text(), /<h1[^>]*><a [^>]*href="\/paper\/Zed%20Smith\/1">Headline of Zed\./);
+  for (const path of ["/paper", "/paper/"]) assert.match(await (await owner(path)).text(), /<h1[^>]*><a [^>]*href="\/paper\/Bob\/2">Headline of the second\./);
   for (const path of ["/paper/Bob/1", "/paper/Bob/1/"]) assert.match(await (await owner(path)).text(), /<title>[^<]*Headline of the first\./);
-  assert.match(await (await owner("/paper/Zed%20Smith/1")).text(), /<title>[^<]*Headline of Zed\./);
   for (const path of ["/paper/Bob/9", "/paper/bob/1", "/paper/Nobody/1", "/paper/%E0%A4%A/1", "/paper/Bob/01"]) assert.equal((await owner(path)).status, 404, path);
   const head = await owner("/paper/Bob/1", { method: "HEAD" });
   assert.deepEqual([head.status, await head.text(), head.headers.get("content-type")], [200, "", "text/html; charset=utf-8"]);
@@ -130,18 +128,19 @@ test("nothing is shared by a stranger, another site, or for an edition that is n
 
 test("no MCP tool shows a share link, and the lists give each edition's address", async () => {
   const token = (rows("shares")[0] as { token: string }).token;
-  const rpc = async (method: string, params: unknown) => (await library.fetch(new Request(`${ORIGIN}/mcp`, {
+  const rpc = async (method: string, params: unknown) => (await library.fetch(from(new Request(`${ORIGIN}/mcp`, {
     method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  }))).text();
+  })))).text();
   const list = await rpc("tools/call", { name: "read_editions", arguments: {} });
-  assert.ok(list.includes(`${ORIGIN}/paper/Zed%20Smith/1`) && list.includes(`${ORIGIN}/paper/Bob/2`), list);
+  assert.ok(list.includes(`${ORIGIN}/paper/Bob/1`) && list.includes(`${ORIGIN}/paper/Bob/2`), list);
   const all = [list, await rpc("tools/list", {}), await rpc("tools/call", { name: "read_editions", arguments: { no: 1, player: "Bob" } })];
   for (const answer of all) assert.ok(!answer.includes(token) && !answer.includes("/s/"));
 });
 
 test("a path that is not a page still starts a collection", async () => {
-  assert.equal(await (await library.fetch(new Request("https://library/collect", { method: "POST" }))).text(), "ok");
+  const { next } = await (await library.fetch(from(new Request("https://library/collect", { method: "POST" })))).json() as { next: number };
+  assert.ok(next > Date.now() / 1000 && next <= Date.now() / 1000 + 1801, String(next));
 });
 
 // --- Puzzles and the trainer
@@ -188,12 +187,12 @@ test("the lists show every analysis and every puzzle, and hide an idea until its
   assert.match(after, /Watch the king[^]*You missed 1 of 1/);
 });
 
-test("the newest result wins, and each player has their own", async () => {
+test("the newest result wins, and no one else has any", async () => {
   const progress = async (player = "Bob") => (await (await owner(`/paper/${player}/progress`)).json() as any).progress;
   await post("/paper/Bob/progress", { records: [result("7-52", 100, { gap: 2 }), result("8-30", 100)] });
   await post("/paper/Bob/progress", { records: [result("7-52", 90, { gap: 0 })], clocks: false });
   assert.deepEqual([(await progress())["7-52"].gap, (await progress())["8-30"].gap], [2, 1]);
-  assert.deepEqual(await progress("Zed%20Smith"), {});
+  assert.equal((await owner("/paper/Zed%20Smith/progress")).status, 404);
   assert.equal(dataOf(await (await owner("/paper/Bob/puzzles/solve")).text()).clocks, false);
 });
 

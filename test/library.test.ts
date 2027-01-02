@@ -2,6 +2,7 @@ import { test, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { Library } from "../src/library.ts";
+import { from } from "./fakes.ts";
 import { countMoves, openingName } from "../src/games.ts";
 import { pace } from "../src/collector.ts";
 
@@ -28,7 +29,9 @@ function game(n: number, end = NOW - HOUR, extra: Record<string, unknown> = {}) 
   };
 }
 
-function open(users = "Bob", secrets: Record<string, string> = {}) {
+let accounts: string[];
+function open(users = "bob", secrets: Record<string, string> = {}) {
+  accounts = users.split(/[, ]+/).filter(Boolean);
   const storage = {
     sql: {
       exec: (query: string, ...values: (string | number | null)[]) => {
@@ -42,15 +45,16 @@ function open(users = "Bob", secrets: Record<string, string> = {}) {
       try { work(); db.exec("COMMIT"); } catch (err) { db.exec("ROLLBACK"); throw err; }
     },
   };
-  return new Library({ storage } as unknown as DurableObjectState, { CHESS_USERS: users, ...secrets } as unknown as ConstructorParameters<typeof Library>[1]);
+  return new Library({ storage } as unknown as DurableObjectState, secrets as unknown as ConstructorParameters<typeof Library>[1]);
 }
 
-const collect = () => library.fetch(new Request("https://library/collect", { method: "POST" }));
+const collect = () => library.fetch(from(new Request("https://library/collect", { method: "POST" }), { accounts }));
 const count = () => (db.prepare("SELECT count(*) AS n FROM games").get() as { n: number }).n;
 const account = (name = "bob") => db.prepare("SELECT * FROM accounts WHERE account = ?").get(name) as Record<string, number & string>;
 
+const call = (request: Request) => library.fetch(from(request, { accounts }));
 async function rpc(method: string, params: unknown) {
-  const res = await library.fetch(new Request("https://library/mcp", {
+  const res = await call(new Request("https://library/mcp", {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -246,7 +250,7 @@ test("the tools filter, page, count and read", async () => {
 });
 
 const analysis = async (body?: unknown, query = "") => {
-  const res = await library.fetch(new Request("https://library/analysis" + query, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }));
+  const res = await call(new Request("https://library/analysis" + query, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }));
   return { status: res.status, body: await res.json() as any };
 };
 const mistake = (ply: number, extra: Record<string, unknown> = {}) => ({
@@ -337,7 +341,7 @@ test("the analysis starts for a new game at once, for old ones every three hours
   const ran = async (seconds: number) => { later(seconds); starts.length = 0; await collect(); return starts.map((s) => s.minutes); };
 
   assert.deepEqual(await ran(0), []); // not set up
-  library = open("Bob", { RUNNER_REPO: "me/runner", RUNNER_TOKEN: " token\n" });
+  library = open("bob", { RUNNER_REPO: "me/runner", RUNNER_TOKEN: " token\n" });
   assert.deepEqual(await ran(0), ["5"]);
   assert.equal(starts[0]!.auth, "Bearer token");
   assert.deepEqual(await ran(600), []);
@@ -395,7 +399,7 @@ test("wrong input gives an error the agent can act on", async () => {
   assert.match(await tool("find_games", { from: "yesterday" }), /2026-12-31/);
   assert.match(await tool("find_games", { from: "2026-12-31T99:00:00Z" }), /not a valid time/);
   library = open("");
-  assert.match(await tool("find_games"), /CHESS_USERS/);
+  assert.match(await tool("find_games"), /No chess.com accounts are collected for Bob/);
 });
 
 test("every tool is marked as read-only, except the one that saves", async () => {

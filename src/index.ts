@@ -2,9 +2,10 @@
 // Any client may use it, if it sends the access key.
 // Not affiliated with chess.com.
 
-import { personOf } from "./directory.ts";
+import { withCaller } from "./caller.ts";
+import { type Act, directory, emailOf, type Entry } from "./directory.ts";
 import { callUpstream, UPSTREAM, type AppEnv } from "./upstream.ts";
-import { gate, respond, routeOf } from "./web.ts";
+import { type Door, gate, newToken, respond } from "./web.ts";
 
 export { Directory } from "./directory.ts";
 export { Library } from "./library.ts";
@@ -92,21 +93,89 @@ async function refuse(request: Request, env: AppEnv, name: "ACCESS_KEY" | "ANALY
   );
 }
 
-// One object holds every account's games. It is named, so that a later version can
-// give another group its own.
-function library(env: AppEnv): DurableObjectStub {
-  return env.LIBRARY.get(env.LIBRARY.idFromName("main"));
-}
+// A library and what to tell it. Nothing here opens one without asking the directory first.
+const door = (env: AppEnv, { library, caller }: Entry): Door => ({ name: library, library: env.LIBRARY.get(env.LIBRARY.idFromName(library)), caller });
 
-// Every game so far is the owner's, so for now a signed-in person must be the owner.
-// A directory that fails lets nobody in.
-async function isOwner(request: Request, env: AppEnv, ctx: ExecutionContext): Promise<boolean> {
+const visit = (env: AppEnv, entry: Entry, request: Request): Promise<Response> => {
+  const { library, caller } = door(env, entry);
+  return library.fetch(withCaller(request, caller));
+};
+
+// The same request, after its body was read.
+const again = ({ url, method, headers }: Request, body: string): Request => new Request(url, { method, headers, body });
+
+// Where the person who asks may go. A directory that fails lets nobody in.
+async function find(request: Request, env: AppEnv, ctx: ExecutionContext, player: string | null, act: Act) {
   try {
-    return (await personOf(request, env, ctx.access))?.owner === true;
+    const email = await emailOf(request, ctx.access);
+    return email ? await directory(env, "enter", email, player, act) : null;
   } catch (err) {
     console.error(JSON.stringify({ message: "could not tell who signed in", error: String(err) }));
-    return false;
+    return null;
   }
+}
+
+// A tool can name the player whose games it is about. All else goes to the person's own library.
+function playerIn(body: string): string | null {
+  let sent: unknown;
+  try { sent = JSON.parse(body); } catch { return null; }
+  const names = new Set((Array.isArray(sent) ? sent : [sent]).map((message) => {
+    const name = message?.method === "tools/call" ? message.params?.arguments?.player : undefined;
+    return typeof name === "string" ? name.trim() : null;
+  }));
+  if (names.size > 1) throw new Error("Ask about one player at a time.");
+  return [...names][0] ?? null;
+}
+
+async function mcp(request: Request, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
+  // Cloudflare sets ctx.access only after Cloudflare Access has let the person in.
+  // Without Access, the key is the only way in, and it is the owner's.
+  if (!ctx.access) {
+    const refusal = await refuse(request, env);
+    if (refusal) return refusal;
+    const owner = await directory(env, "owner");
+    return owner ? visit(env, owner, request) : json({ error: "The owner has not set the OWNER secret yet." }, 503);
+  }
+  const body = request.method === "POST" ? await request.text() : null;
+  let player: string | null;
+  try { player = body === null ? null : playerIn(body); } catch (err) { return json({ error: (err as Error).message }, 400); }
+  const found = await find(request, env, ctx, player, "add");
+  if (!found) return json({ error: "You are signed in, but the owner has not added you." }, 403);
+  if (!found.entry) {
+    // An answer that the agent can read and act on, and not a failed connection.
+    const text = `There is no player "${player}" for you. You can ask about: ${found.players.join(", ")}.`;
+    return json({ jsonrpc: "2.0", id: JSON.parse(body!).id ?? null, result: { content: [{ type: "text", text }], isError: true } });
+  }
+  return visit(env, found.entry, body === null ? request : again(request, body));
+}
+
+// The analysis job works for every player. It gets games from one library after another,
+// and each result goes back to the library that has the account.
+async function analysis(request: Request, env: AppEnv, url: URL): Promise<Response> {
+  if (request.method === "POST") {
+    const body = await request.text();
+    let account: unknown;
+    try { account = JSON.parse(body)?.account; } catch { /* Refused below. */ }
+    if (typeof account !== "string") return json({ error: "The result needs an account." }, 400);
+    const entry = await directory(env, "libraryOf", account);
+    return entry ? visit(env, entry, again(request, body)) : json({ error: "There is no such account." }, 404);
+  }
+  const entries = await directory(env, "libraries");
+  if (request.method !== "GET" || entries.length === 1) return entries[0] ? visit(env, entries[0], request) : json({ waiting: 0, games: [] });
+  // A different player comes first each time.
+  const start = Math.floor(Math.random() * entries.length), asked = Number(url.searchParams.get("limit") ?? 20);
+  let left = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), 50) : 20, waiting = 0;
+  const games: unknown[] = [];
+  for (const entry of [...entries.slice(start), ...entries.slice(0, start)]) {
+    if (left === 0) break;
+    const res = await visit(env, entry, new Request(`${url.origin}/analysis?limit=${left}`));
+    if (!res.ok) { console.error(JSON.stringify({ message: "a library gave no games", status: res.status })); continue; }
+    const part = await res.json<{ waiting: number; games: unknown[] }>();
+    waiting += part.waiting;
+    games.push(...part.games);
+    left -= part.games.length;
+  }
+  return json({ waiting, games });
 }
 
 async function passThrough(request: Request, env: AppEnv, url: URL): Promise<Response> {
@@ -230,24 +299,31 @@ async function allGames(request: Request, env: AppEnv, url: URL, username: strin
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/mcp" && request.method !== "OPTIONS") {
-      // Cloudflare sets ctx.access only after Cloudflare Access has let the person in.
-      // Without Access, the key is the only way in.
-      if (ctx.access && !(await isOwner(request, env, ctx))) return json({ error: "You are signed in, but the owner has not added you." }, 403);
-      const refusal = ctx.access ? null : await refuse(request, env);
-      return refusal ?? library(env).fetch(request);
-    }
+    if (url.pathname === "/mcp" && request.method !== "OPTIONS") return mcp(request, env, ctx);
     // The analysis runner has a key of its own, which opens nothing else.
-    if (url.pathname === "/analysis") return (await refuse(request, env, "ANALYSIS_KEY")) ?? library(env).fetch(request);
-    // The pages need the owner's sign-in or a share link. The key does not open them.
-    const owner = !!routeOf(url.pathname) || url.pathname === "/" ? await isOwner(request, env, ctx) : false;
-    const page = await gate(request, owner, () => library(env));
+    if (url.pathname === "/analysis") return (await refuse(request, env, "ANALYSIS_KEY")) ?? analysis(request, env, url);
+    // The pages need a sign-in or a share link. The key does not open them.
+    const page = await gate(request, {
+      player: async (player, act) => {
+        const found = await find(request, env, ctx, player, act);
+        return found ? found.entry && door(env, found.entry) : "stranger";
+      },
+      shared: async (token) => {
+        const entry = await directory(env, "shared", token);
+        return entry && door(env, entry);
+      },
+      token: async ({ name }) => {
+        const token = newToken();
+        await directory(env, "addShare", token, name);
+        return token;
+      },
+    });
     if (page) return page;
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text("Read-only: use GET.\n", 405, { allow: "GET, HEAD, OPTIONS" });
     }
-    if (url.pathname === "/") return owner ? respond(request, 302, null, { location: "/paper" }) : text(help(url.origin));
+    if (url.pathname === "/") return (await find(request, env, ctx, null, "read")) ? respond(request, 302, null, { location: "/paper" }) : text(help(url.origin));
     const refusal = await refuse(request, env);
     if (refusal) return refusal;
     try {
@@ -261,9 +337,21 @@ export default {
     return text(`Not found.\n\n${help(url.origin)}`, 404);
   },
 
-  // Runs every five minutes. The library decides which accounts are due.
+  // Runs every five minutes. It visits only the libraries that are due, one at a time,
+  // because chess.com limits parallel calls. Each says when it wants the next visit.
   async scheduled(_controller, env): Promise<void> {
-    const res = await library(env).fetch("https://library/collect", { method: "POST" });
-    if (!res.ok) throw new Error(`The library answered ${res.status}.`);
+    const now = Math.round(Date.now() / 1000), failed: string[] = [];
+    // The schedule can be a few seconds early or late.
+    for (const entry of await directory(env, "libraries", now + 30)) {
+      try {
+        const res = await visit(env, entry, new Request("https://library/collect", { method: "POST" }));
+        if (!res.ok) throw new Error(`The library answered ${res.status}.`);
+        await directory(env, "visitAt", entry.library, (await res.json<{ next: number }>()).next);
+      } catch (err) {
+        // One player's trouble does not stop the others. This one is tried again next time.
+        failed.push(String(err));
+      }
+    }
+    if (failed.length) throw new Error(failed.join(" "));
   },
 } satisfies ExportedHandler<AppEnv>;

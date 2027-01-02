@@ -427,6 +427,7 @@ export function paperPage({ edition: e, issues, share, puzzles, nonce }: View): 
     `<b>Game analysis No. ${esc(e.no)}</b>`,
     games && `<span>${[`${count(games[0])} ${esc(e.period?.time_class)}`.trim() + (games[0] === 1 ? " game" : " games"), periodText(e.period)].filter(Boolean).join(", ")}</span>`,
     when(longDate(e.date), (d) => `<span>${d}</span>`),
+    when(e.by, (by) => `<span>By ${by}, coach</span>`),
   ].filter(Boolean).join("");
 
   const header = `<header class="stack">

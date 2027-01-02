@@ -26,7 +26,7 @@ beforeEach(() => {
     DIRECTORY: directory().binding,
     LIBRARY: {
       idFromName: (name: string) => name,
-      get: () => ({ fetch: async (...args: [string | Request, RequestInit?]) => { library.push(new Request(...args)); return new Response("library"); } }),
+      get: () => ({ fetch: async (...args: [string | Request, RequestInit?]) => { library.push(new Request(...args)); return new Response(library.at(-1)!.url.endsWith("/collect") ? '{"next":0}' : "library"); } }),
     },
   } as unknown as typeof env;
   active = peak = 0;
@@ -86,7 +86,8 @@ test("the analysis path has a key of its own, and each key opens only its part",
   for (const path of ["/pub/player/bob", "/pgn/bob", "/mcp", "/analysis/", "/other"]) assert.equal((await send(path, "runner-key")).status, 401, path);
   assert.equal(library.length, 0);
   assert.equal((await send("/analysis", "runner-key")).status, 200);
-  assert.equal((await send("/analysis", "runner-key", "POST")).status, 200);
+  assert.equal((await send("/analysis", "runner-key", "POST")).status, 400);
+  assert.equal((await bare("/analysis", { method: "POST", headers: { authorization: "Bearer runner-key" }, body: '{"account":"bob"}' })).status, 200);
   assert.deepEqual(library.map((r) => r.method), ["GET", "POST"]);
 });
 

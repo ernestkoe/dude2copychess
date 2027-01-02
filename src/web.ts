@@ -1,9 +1,11 @@
-// The web pages: /paper for the owner, and /s/TOKEN for whoever has a share link.
+// The web pages: /paper for who has signed in, and /s/TOKEN for whoever has a share link.
 // The Worker decides who may pass. The library, which has the editions, answers.
 
 import { analysesPage, homePage, puzzleCounts, puzzlesPage, type Shelf, solvePage } from "./app.ts";
+import { type Caller, withCaller } from "./caller.ts";
 import { CHESS_JS, TRAINER_JS } from "./assets.ts";
-import { latestEdition, list, read, share, shareOf, sharedBy, unshare } from "./editions.ts";
+import type { Act } from "./directory.ts";
+import { list, read, share, shareOf, sharedBy, unshare } from "./editions.ts";
 import type { Sql } from "./games.ts";
 import { editionPath, messagePage, paperPage } from "./paper.ts";
 import { type Ideas, ideasOf } from "./ideas.ts";
@@ -61,21 +63,36 @@ export function respond(request: Request, status: number, body: ((nonce: string)
   });
 }
 
+// The token of a share link.
+export const newToken = (): string => random(24).replaceAll("+", "-").replaceAll("/", "_");
+
 const message = (request: Request, status: number, title: string, text: string, headers?: Record<string, string>): Response =>
   respond(request, status, () => messagePage(title, text), headers);
 
 // The same for all that is not there, so that it tells nothing about what is.
 const notFound = (request: Request): Response => message(request, 404, "Not found", "There is nothing to read here.");
 
-// For the Worker: refuses, or hands the request to the library. Null if the path is not a web page.
-export async function gate(request: Request, signedIn: boolean, library: () => DurableObjectStub): Promise<Response | null> {
+export interface Door { name: string; library: DurableObjectStub; caller: Caller }
+// Finds the library for a page. "stranger" is someone that the owner has not let in, and
+// null is a player who is not there or whom this person may not open.
+export interface Finder {
+  player(name: string | null, act: Act): Promise<Door | "stranger" | null>;
+  shared(token: string): Promise<Door | null>;
+  // Makes a token for a new link, and remembers which library it leads to.
+  token(door: Door): Promise<string>;
+}
+
+// For the Worker: refuses, or hands the request to the right library. Null if the path is not a web page.
+export async function gate(request: Request, find: Finder): Promise<Response | null> {
   const url = new URL(request.url);
   const route = routeOf(url.pathname);
   if (!route) return null;
-  if (!route.open && !signedIn) return message(request, 403, "Sign in needed", "Only the owner can open this page, after signing in with Cloudflare Access.");
   // Every request that changes something. The progress can be read at the same address.
   const saves = route.name === "progress" && request.method === "POST";
   const writes = saves || route.name === "share" || route.name === "unshare";
+  // The one check for every page. What changes something is for the player alone.
+  const door = route.open ? null : await find.player("player" in route ? route.player : null, writes ? "own" : "read");
+  if (door === "stranger") return message(request, 403, "Sign in needed", "Only people that the owner has let in can open this page, after signing in with Cloudflare Access.");
   if (writes ? request.method !== "POST" : request.method !== "GET" && request.method !== "HEAD") {
     return message(request, 405, "Not allowed", "This page cannot be used that way.", { allow: route.name === "progress" ? "GET, HEAD, POST" : writes ? "POST" : "GET, HEAD" });
   }
@@ -85,7 +102,10 @@ export async function gate(request: Request, signedIn: boolean, library: () => D
   }
   if (route.name === "missing") return notFound(request);
   try {
-    return await library().fetch(request);
+    const to = route.name === "shared" ? await find.shared(route.token) : door;
+    if (!to) return notFound(request);
+    const caller = route.name === "share" ? { ...to.caller, token: await find.token(to) } : to.caller;
+    return await to.library.fetch(withCaller(request, caller));
   } catch (err) {
     console.error(JSON.stringify({ message: "page failed", error: String(err) }));
     return message(request, 500, "Something went wrong", "Try again in a minute.");
@@ -110,7 +130,7 @@ async function saveProgress(sql: Sql, request: Request, player: string): Promise
 }
 
 // For the library: the Worker has checked the caller and the method already.
-export function serve(sql: Sql, request: Request, route: Route): Response | Promise<Response> {
+export function serve(sql: Sql, request: Request, route: Route, caller: Caller): Response | Promise<Response> {
   const { origin, searchParams } = new URL(request.url);
   if (route.name === "missing") return notFound(request);
   if (route.name === "shared") {
@@ -120,10 +140,10 @@ export function serve(sql: Sql, request: Request, route: Route): Response | Prom
     return respond(request, 200, (nonce) => paperPage({ edition, issues: null, share: null, nonce }));
   }
   if (route.name === "script") return respond(request, 200, () => (route.file === "chess" ? CHESS_JS : TRAINER_JS), { "content-type": "text/javascript; charset=utf-8", "cache-control": "private, no-cache" });
-  // Only the bare address picks a player by itself. All others name one.
-  const which = route.name === "home" ? latestEdition(sql) : route;
-  if (!which) return message(request, 200, "No game analysis yet", 'Ask an agent that is connected to the MCP server to "analyze my last ten games".');
-  const { player } = which;
+  // The bare address is the front page of this library's player. All others name one.
+  const { player } = caller;
+  if ("player" in route && route.player !== player) return notFound(request);
+  if (route.name === "home" && !list(sql, player).length) return message(request, 200, "No game analysis yet", 'Ask an agent that is connected to the MCP server to "analyze my last ten games".');
   if (route.name === "home") return respond(request, 200, (nonce) => homePage(shelf(sql, player), nonce));
   if (!("no" in route)) {
     if (!list(sql, player).length) return notFound(request);
@@ -146,7 +166,7 @@ export function serve(sql: Sql, request: Request, route: Route): Response | Prom
   const edition = read(sql, player, no);
   if (!edition) return notFound(request);
   if (route.name === "share") {
-    share(sql, player, no, random(24).replaceAll("+", "-").replaceAll("/", "_"));
+    share(sql, player, no, caller.token!);
     return back();
   }
   if (route.name === "puzzles") {
@@ -154,6 +174,7 @@ export function serve(sql: Sql, request: Request, route: Route): Response | Prom
     if (!puzzles.length) return notFound(request);
     return respond(request, 200, () => puzzlesPgn(puzzles, (edition.ideas ?? {}) as Ideas), { "content-type": "application/x-chess-pgn; charset=utf-8", "content-disposition": `attachment; filename="ack-puzzles-${no}.pgn"` });
   }
-  const token = shareOf(sql, player, no);
-  return respond(request, 200, (nonce) => paperPage({ edition, issues: list(sql, player), share: { url: token && `${origin}/s/${token}` }, puzzles: puzzleCounts(shelf(sql, player), no), nonce }));
+  // Only the player shares, so a coach does not see the link either.
+  const token = caller.own ? shareOf(sql, player, no) : null;
+  return respond(request, 200, (nonce) => paperPage({ edition, issues: list(sql, player), share: caller.own ? { url: token && `${origin}/s/${token}` } : null, puzzles: puzzleCounts(shelf(sql, player), no), nonce }));
 }

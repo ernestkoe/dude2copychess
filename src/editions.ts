@@ -69,22 +69,9 @@ export const list = (sql: Sql, player?: string): Issue[] => sql.exec(
   `SELECT player, no, date, headline FROM editions ${player === undefined ? "" : "WHERE player = ?"} ORDER BY player, no DESC`, ...(player === undefined ? [] : [player]),
 ).toArray() as Issue[];
 
-// One person keeps one name, or their numbers would start again at 1.
-export function playerOf(sql: Sql, accounts: string[]): string | null {
-  const row = sql.exec("SELECT player, accounts FROM editions ORDER BY saved_at DESC").toArray()
-    .find((e) => (JSON.parse(e.accounts) as string[]).some((a) => accounts.includes(a)));
-  return row?.player ?? null;
-}
-
 export function read(sql: Sql, player: string, no: number): Record<string, unknown> | null {
   const row = sql.exec("SELECT body FROM editions WHERE player = ? AND no = ?", player, no).toArray()[0];
   return row ? JSON.parse(row.body) : null;
-}
-
-// The edition that was saved last, whoever it is about.
-export function latestEdition(sql: Sql): { player: string; no: number } | null {
-  const row = sql.exec("SELECT player, no FROM editions ORDER BY saved_at DESC, rowid DESC LIMIT 1").toArray()[0];
-  return row ? { player: row.player, no: row.no } : null;
 }
 
 // A share link is a secret token that opens one edition. Switching it off deletes it.
