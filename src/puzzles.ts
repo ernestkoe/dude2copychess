@@ -66,6 +66,7 @@ export function savedPuzzles(sql: Sql, player: string, after: number, atOnce = A
 // What the trainer shows: each puzzle once, with the numbers of all the analyses that have it.
 export interface Trained extends Omit<Puzzle, "game" | "played_line"> {
   letters?: string[]; analyses: number[]; opponent?: string; ended_at?: number;
+  picked?: { by: string; why: string | null };
 }
 
 // The same puzzle has one id everywhere: the number in the game's address, and the half-move.
@@ -86,10 +87,21 @@ export function allPuzzles(sql: Sql, player: string): { puzzles: Trained[]; ques
     else { found.set(id, { ...p, id, analyses: no === undefined ? [] : [no] }); games.set(id, p.url ?? ""); }
   };
   for (const row of sql.exec("SELECT puzzle FROM extra_puzzles WHERE player = ? ORDER BY rowid", player).toArray()) add(JSON.parse(row.puzzle));
+  // A pick comes after the analyses that were there when it was made.
+  const picks = sql.exec("SELECT * FROM picks ORDER BY after, at, rowid").toArray();
+  const addPicks = (before: number) => {
+    while (picks.length && picks[0]!.after < before) {
+      const { id, puzzle: picked, by, why } = picks.shift()!;
+      add(JSON.parse(picked));
+      found.get(id)!.picked = { by, why };
+    }
+  };
   for (const a of savedPuzzles(sql, player, 0, 1e6).analyses) {
+    addPicks(a.no);
     Object.assign(questions, a.questions);
     for (const p of a.puzzles) add(p, a.no);
   }
+  addPicks(Infinity);
   const urls = [...new Set(games.values())].filter(Boolean);
   const about = new Map(sql.exec("SELECT url, opponent, ended_at FROM games WHERE url IN (SELECT value FROM json_each(?))", JSON.stringify(urls)).toArray().map((g) => [g.url, g]));
   return { questions, puzzles: [...found.values()].map((p) => { const g = about.get(p.url); return g ? { ...p, opponent: g.opponent, ended_at: g.ended_at } : p; }) };

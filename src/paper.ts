@@ -1,6 +1,7 @@
 // A saved edition as a newspaper page. The look is applied when it is shown, so saved data never changes.
 // Everything that comes from an edition goes through esc().
 
+import type { Caller } from "./caller.ts";
 import { moveSquares } from "./habits.ts";
 import { PIECES } from "./pieces.ts";
 
@@ -13,17 +14,30 @@ export interface View {
   issues: { player: string; no: number; date: string; headline: string }[] | null; // null on a shared page
   share: { url: string | null } | null; // null on a shared page; url null = not shared
   puzzles?: { all: number; due: number; dueEverywhere: number } | null; // those of this edition, and how many wait in all
+  viewer?: Viewer; // who reads it; not on a shared page
   nonce: string; // for the one <script>
 }
 
 export const editionPath = (player: string, no: number): string => `/paper/${encodeURIComponent(player)}/${no}`;
 
-export const sectionPath = (player: string, page: "analyses" | "puzzles" | "puzzles/solve" | "progress"): string => `/paper/${encodeURIComponent(player)}/${page}`;
+export const sectionPath = (player: string, page: "analyses" | "puzzles" | "puzzles/solve" | "progress" | "notes"): string => `/paper/${encodeURIComponent(player)}/${page}`;
 
-// The way around the app. It is on every page of the owner, and on no shared page.
-export const nav = (player: string, here: "home" | "analyses" | "puzzles" | "", due: number): string => {
+export type Viewer = Pick<Caller, "own" | "players">;
+const MINE: Viewer = { own: true, players: [] };
+export const homePath = (player: string, { own }: Viewer): string => (own ? "/paper" : `/paper/${encodeURIComponent(player)}`);
+
+// For a coach: whose pages these are, and the way to the other players.
+export const switcher = (player: string, { own, players }: Viewer): string => {
+  const [me, ...coached] = players;
+  if (!coached.length) return "";
+  const links = coached.filter((p) => p !== player).map((p) => `<a class="tap" href="${esc(homePath(p, { own: false, players }))}">${esc(p)}</a>`);
+  return `<div class="switch"><span>${own ? "Players you coach:" : `You are reading the pages of <b>${esc(player)}</b> as a coach. Solving puzzles here changes nothing for ${esc(player)}.`}</span>${own ? "" : `<a class="tap" href="/paper">Back to ${esc(me)}</a>`}${links.join("")}</div>`;
+};
+
+// The way around the app. It is on every page of a player, and on no shared page.
+export const nav = (player: string, here: "home" | "analyses" | "puzzles" | "", due: number, viewer = MINE): string => {
   const link = (key: string, href: string, text: string, more = "") => `<a href="${esc(href)}"${key === here ? ' aria-current="page"' : ""}><span>${text}</span>${more}</a>`;
-  return `<nav aria-label="Main">${link("home", "/paper", "Front page")}${link("analyses", sectionPath(player, "analyses"), "Analyses")}${link("puzzles", sectionPath(player, "puzzles"), "Puzzles", due ? `<b class="due" aria-label="${due} to solve today">${due}</b>` : "")}</nav>`;
+  return `<nav aria-label="Main">${link("home", homePath(player, viewer), "Front page")}${link("analyses", sectionPath(player, "analyses"), "Analyses")}${link("puzzles", sectionPath(player, "puzzles"), "Puzzles", due ? `<b class="due" aria-label="${due} to solve today">${due}</b>` : "")}</nav>`;
 };
 
 const INK = "#161616", RED = "#9E3B31", BLUE = "#35546E";
@@ -302,6 +316,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{o
 .page{max-width:1200px;margin:0 auto;padding:24px clamp(16px,4vw,40px) 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
 .masthead{text-align:center;font-weight:600;font-size:clamp(28px,5.2vw,60px);line-height:1.1;letter-spacing:-.015em;padding-bottom:12px}
 nav{display:flex;flex-wrap:wrap;gap:0 26px;border-top:1px solid ${INK}}.masthead+nav{justify-content:center}
+.switch{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;min-height:44px;font-size:14px}
 nav a{display:inline-flex;align-items:center;gap:7px;min-height:44px;font-weight:600;text-decoration:none}nav a[aria-current] span{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:6px}
 .due{font-size:13px;line-height:20px;min-width:20px;box-sizing:border-box;padding:0 6px;border-radius:10px;background:${BLUE};color:#FFFFFF;text-align:center}
 .masthead a{color:inherit;text-decoration:none}
@@ -414,7 +429,7 @@ export const messagePage = (title: string, text: string, more = ""): string => d
 
 const KICKERS: Record<string, string> = { weakness: "This also costs you points", "weaker sign": "We are less sure of this one", strength: "What you do well", note: "Also in these games" };
 
-export function paperPage({ edition: e, issues, share, puzzles, nonce }: View): string {
+export function paperPage({ edition: e, issues, share, puzzles, viewer = MINE, nonce }: View): string {
   const lead = e.lead ?? {}, path = editionPath(String(e.player ?? ""), Number(e.no));
   const solve = `${sectionPath(String(e.player ?? ""), "puzzles/solve")}?analysis=${Number(e.no)}`;
   const parts = list(lead.parts), notes = list(lead.notes), steps = list(lead.steps), positions = list(e.positions);
@@ -432,9 +447,9 @@ export function paperPage({ edition: e, issues, share, puzzles, nonce }: View): 
 
   const header = `<header class="stack">
 <div class="masthead">${issues ? `<a href="/paper">${PAPER}</a>` : PAPER}</div>
-${issues ? nav(String(e.player ?? ""), "", puzzles?.dueEverywhere ?? 0) : ""}<div class="dateline">${dateline}</div>
+${issues ? nav(String(e.player ?? ""), "", puzzles?.dueEverywhere ?? 0, viewer) + (viewer.own ? "" : switcher(String(e.player), viewer)) : ""}<div class="dateline">${dateline}</div>
 <div class="who"><div class="name"><h1>${esc(e.player)}</h1>${games ? `<span>${count(games[1])} won, ${count(games[2])} drawn, ${count(games[3])} lost, ${percent(games)} of the points</span>` : ""}</div>
-${issues ? `<div class="buttons">${latest > e.no ? `<a class="btn" href="${esc(editionPath(String(e.player), latest))}">Go to the latest analysis</a>` : ""}${share ? '<a class="tap" href="#sharing">Share</a>' : ""}${puzzles?.all ? `<a class="btn dark" href="${esc(solve)}">${puzzles.due ? `Solve ${plural(puzzles.due, "puzzle")} from these games` : `Practice ${plural(puzzles.all, "puzzle")} from these games`}</a>` : ""}</div>` : ""}</div>
+${issues ? `<div class="buttons">${latest > e.no ? `<a class="btn" href="${esc(editionPath(String(e.player), latest))}">Go to the latest analysis</a>` : ""}${share ? '<a class="tap" href="#sharing">Share</a>' : ""}${puzzles?.all ? `<a class="btn dark" href="${esc(solve)}">${!viewer.own ? `Try ${plural(puzzles.all, "puzzle")} from these games` : puzzles.due ? `Solve ${plural(puzzles.due, "puzzle")} from these games` : `Practice ${plural(puzzles.all, "puzzle")} from these games`}</a>` : ""}</div>` : ""}</div>
 </header>`;
 
   const front = `<section class="cols${positions.length ? " lead" : ""}">
