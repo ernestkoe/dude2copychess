@@ -80,9 +80,13 @@ export function waiting(sql: Sql, account?: string): number {
     : sql.exec(`SELECT count(*) AS n ${WAITING} AND account = ?`, account).toArray()[0]!.n;
 }
 
-// When the newest game without analysis ended, or null if there is none.
-export function newestWaiting(sql: Sql): number | null {
-  return sql.exec(`SELECT max(ended_at) AS at ${WAITING}`).toArray()[0]!.at;
+// Games that a job has now are left out.
+const FREE = `${WAITING}
+  AND NOT EXISTS (SELECT 1 FROM handed_out h WHERE h.account = g.account AND h.id = g.id AND h.at > ?)`;
+
+// How many games no job has yet, and when the newest of them ended.
+export function free(sql: Sql, now: number): { games: number; newest: number | null } {
+  return sql.exec(`SELECT count(*) AS games, max(ended_at) AS newest ${FREE}`, Math.round(now) - RESERVED).toArray()[0] as ReturnType<typeof free>;
 }
 
 export class Analysis {
@@ -111,9 +115,7 @@ export class Analysis {
       this.giveUp(now);
       const games = this.sql.exec(
         `SELECT account, id, color, pgn FROM games
-         WHERE (account, id) IN (SELECT account, id ${WAITING}
-           AND NOT EXISTS (SELECT 1 FROM handed_out h WHERE h.account = g.account AND h.id = g.id AND h.at > ?)
-           ORDER BY ended_at DESC LIMIT ?) ORDER BY ended_at DESC`, now - RESERVED, limit,
+         WHERE (account, id) IN (SELECT account, id ${FREE} ORDER BY ended_at DESC LIMIT ?) ORDER BY ended_at DESC`, now - RESERVED, limit,
       ).toArray();
       for (const { account, id } of games) {
         this.sql.exec(
