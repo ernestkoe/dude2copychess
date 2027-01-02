@@ -1,16 +1,21 @@
 // The web pages: /paper for the owner, and /s/TOKEN for whoever has a share link.
 // The Worker decides who may pass. The library, which has the editions, answers.
 
+import { analysesPage, homePage, puzzleCounts, puzzlesPage, type Shelf, solvePage } from "./app.ts";
+import { CHESS_JS, TRAINER_JS } from "./assets.ts";
 import { latestEdition, list, read, share, shareOf, sharedBy, unshare } from "./editions.ts";
 import type { Sql } from "./games.ts";
 import { editionPath, messagePage, paperPage } from "./paper.ts";
-import type { Ideas } from "./ideas.ts";
-import { type Puzzle, puzzlesPgn } from "./puzzles.ts";
+import { type Ideas, ideasOf } from "./ideas.ts";
+import { clocksOf, keep, progressOf, sent } from "./progress.ts";
+import { allPuzzles, type Puzzle, puzzlesPgn } from "./puzzles.ts";
 
 // `open` paths need no sign-in.
 type Route = { open: boolean } & (
   | { name: "missing" }
-  | { name: "latest" }
+  | { name: "home" }
+  | { name: "script"; file: "chess" | "trainer" }
+  | { name: "analyses" | "all puzzles" | "solve" | "progress"; player: string }
   | { name: "shared"; token: string }
   | { name: "edition" | "share" | "unshare" | "puzzles"; player: string; no: number }
 );
@@ -21,9 +26,13 @@ export function routeOf(pathname: string): Route | null {
     return token ? { open: true, name: "shared", token } : { open: true, name: "missing" };
   }
   if (!/^\/paper(\/|$)/.test(pathname)) return null;
-  if (/^\/paper\/?$/.test(pathname)) return { open: false, name: "latest" };
+  if (/^\/paper\/?$/.test(pathname)) return { open: false, name: "home" };
+  const file = pathname.match(/^\/paper\/(chess|trainer)\.js$/)?.[1];
+  if (file) return { open: false, name: "script", file: file as "chess" | "trainer" };
   const [, player, no, action] = pathname.match(/^\/paper\/([^/]+)\/([1-9]\d{0,8})(?:\/(share|unshare|puzzles\.pgn))?\/?$/) ?? [];
+  const [, whose, part] = pathname.match(/^\/paper\/([^/]+)\/(analyses|puzzles|puzzles\/solve|progress)\/?$/) ?? [];
   try {
+    if (whose) return { open: false, name: part === "puzzles" ? "all puzzles" : part === "puzzles/solve" ? "solve" : part as "analyses" | "progress", player: decodeURIComponent(whose) };
     if (player) return { open: false, name: (action?.replace(".pgn", "") ?? "edition") as "edition" | "share" | "unshare" | "puzzles", player: decodeURIComponent(player), no: Number(no) };
   } catch {
     // Bad percent encoding names no player.
@@ -34,7 +43,8 @@ export function routeOf(pathname: string): Route | null {
 const random = (bytes: number): string => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes))));
 
 // Every answer of the web pages is built here, so that none can miss a header.
-export function respond(request: Request, status: number, body: ((nonce: string) => string) | null, headers: Record<string, string> = {}): Response {
+// `connects` is for the trainer, the only page whose script sends anything.
+export function respond(request: Request, status: number, body: ((nonce: string) => string) | null, headers: Record<string, string> = {}, connects = false): Response {
   const nonce = random(16);
   return new Response(request.method === "HEAD" || !body ? null : body(nonce), {
     status,
@@ -45,7 +55,7 @@ export function respond(request: Request, status: number, body: ((nonce: string)
       // With no-referrer, the browser would send "Origin: null" with the forms.
       "referrer-policy": "same-origin",
       "x-content-type-options": "nosniff",
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}';${connects ? " connect-src 'self';" : ""} style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
       ...headers,
     },
   });
@@ -63,9 +73,11 @@ export async function gate(request: Request, signedIn: boolean, library: () => D
   const route = routeOf(url.pathname);
   if (!route) return null;
   if (!route.open && !signedIn) return message(request, 403, "Sign in needed", "Only the owner can open this page, after signing in with Cloudflare Access.");
-  const writes = route.name === "share" || route.name === "unshare";
+  // Every request that changes something. The progress can be read at the same address.
+  const saves = route.name === "progress" && request.method === "POST";
+  const writes = saves || route.name === "share" || route.name === "unshare";
   if (writes ? request.method !== "POST" : request.method !== "GET" && request.method !== "HEAD") {
-    return message(request, 405, "Not allowed", "This page cannot be used that way.", { allow: writes ? "POST" : "GET, HEAD" });
+    return message(request, 405, "Not allowed", "This page cannot be used that way.", { allow: route.name === "progress" ? "GET, HEAD, POST" : writes ? "POST" : "GET, HEAD" });
   }
   // A browser names the site that a form is on, so other sites cannot send these.
   if (writes && request.headers.get("origin") !== url.origin) {
@@ -80,9 +92,26 @@ export async function gate(request: Request, signedIn: boolean, library: () => D
   }
 }
 
+// All that the pages around the analyses show of one player.
+function shelf(sql: Sql, player: string): Shelf {
+  return { player, issues: list(sql, player), ...allPuzzles(sql, player), ideas: ideasOf(sql, player), progress: progressOf(sql, player), clocks: clocksOf(sql, player), now: Date.now() };
+}
+
+// A year of results in one go is far below this.
+const MOST_SENT = 200_000;
+async function saveProgress(sql: Sql, request: Request, player: string): Promise<Response> {
+  const answer = (status: number, value: unknown) => respond(request, status, () => JSON.stringify(value), { "content-type": "application/json" });
+  const body = await request.text();
+  let parsed: ReturnType<typeof sent.safeParse> | null = null;
+  try { if (body.length <= MOST_SENT) parsed = sent.safeParse(JSON.parse(body)); } catch { /* Not JSON, so refused below. */ }
+  if (!parsed?.success) return answer(400, { error: "These results are not in the expected form." });
+  keep(sql, player, parsed.data);
+  return answer(200, { saved: parsed.data.records.length });
+}
+
 // For the library: the Worker has checked the caller and the method already.
-export function serve(sql: Sql, request: Request, route: Route): Response {
-  const { origin } = new URL(request.url);
+export function serve(sql: Sql, request: Request, route: Route): Response | Promise<Response> {
+  const { origin, searchParams } = new URL(request.url);
   if (route.name === "missing") return notFound(request);
   if (route.name === "shared") {
     const found = sharedBy(sql, route.token);
@@ -90,9 +119,25 @@ export function serve(sql: Sql, request: Request, route: Route): Response {
     if (!edition) return notFound(request);
     return respond(request, 200, (nonce) => paperPage({ edition, issues: null, share: null, nonce }));
   }
-  const which = route.name === "latest" ? latestEdition(sql) : route;
+  if (route.name === "script") return respond(request, 200, () => (route.file === "chess" ? CHESS_JS : TRAINER_JS), { "content-type": "text/javascript; charset=utf-8", "cache-control": "private, no-cache" });
+  // Only the bare address picks a player by itself. All others name one.
+  const which = route.name === "home" ? latestEdition(sql) : route;
   if (!which) return message(request, 200, "No game analysis yet", 'Ask an agent that is connected to the MCP server to "analyze my last ten games".');
-  const { player, no } = which;
+  const { player } = which;
+  if (route.name === "home") return respond(request, 200, (nonce) => homePage(shelf(sql, player), nonce));
+  if (!("no" in route)) {
+    if (!list(sql, player).length) return notFound(request);
+    if (route.name === "progress") {
+      if (request.method === "POST") return saveProgress(sql, request, player);
+      return respond(request, 200, () => JSON.stringify({ progress: progressOf(sql, player) }), { "content-type": "application/json" });
+    }
+    const all = shelf(sql, player), analysis = Number(searchParams.get("analysis"));
+    if (route.name === "analyses") return respond(request, 200, () => analysesPage(all));
+    if (route.name === "all puzzles") return respond(request, 200, (nonce) => puzzlesPage(all, searchParams.get("by") === "analysis" ? "analysis" : "idea", nonce));
+    const pick = { ...(analysis > 0 && { analysis }), idea: searchParams.get("idea") ?? "", puzzle: searchParams.get("puzzle") ?? undefined };
+    return respond(request, 200, (nonce) => solvePage(all, pick, nonce), {}, true);
+  }
+  const { no } = route;
   const back = () => respond(request, 303, null, { location: `${editionPath(player, no)}#sharing` });
   if (route.name === "unshare") {
     unshare(sql, player, no);
@@ -110,5 +155,5 @@ export function serve(sql: Sql, request: Request, route: Route): Response {
     return respond(request, 200, () => puzzlesPgn(puzzles, (edition.ideas ?? {}) as Ideas), { "content-type": "application/x-chess-pgn; charset=utf-8", "content-disposition": `attachment; filename="ack-puzzles-${no}.pgn"` });
   }
   const token = shareOf(sql, player, no);
-  return respond(request, 200, (nonce) => paperPage({ edition, issues: list(sql), share: { url: token && `${origin}/s/${token}` }, nonce }));
+  return respond(request, 200, (nonce) => paperPage({ edition, issues: list(sql, player), share: { url: token && `${origin}/s/${token}` }, puzzles: puzzleCounts(shelf(sql, player), no), nonce }));
 }

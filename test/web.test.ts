@@ -1,5 +1,6 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
 import { Library } from "../src/library.ts";
@@ -45,11 +46,11 @@ test("with no edition yet, the page says how to make one", async () => {
   assert.match(await res.text(), /analyze my last ten games/);
 });
 
-test("the owner reads the edition saved last, and any other by its address", async () => {
+test("the front page leads with the edition saved last, and each has its address", async () => {
   save("Zed Smith", 1, "Headline of Zed.", 300);
   save("Bob", 1, "Headline of the first.", 100);
   save("Bob", 2, "Headline of the second.", 200);
-  for (const path of ["/paper", "/paper/"]) assert.match(await (await owner(path)).text(), /<title>[^<]*Headline of Zed\./);
+  for (const path of ["/paper", "/paper/"]) assert.match(await (await owner(path)).text(), /<h1[^>]*><a [^>]*href="\/paper\/Zed%20Smith\/1">Headline of Zed\./);
   for (const path of ["/paper/Bob/1", "/paper/Bob/1/"]) assert.match(await (await owner(path)).text(), /<title>[^<]*Headline of the first\./);
   assert.match(await (await owner("/paper/Zed%20Smith/1")).text(), /<title>[^<]*Headline of Zed\./);
   for (const path of ["/paper/Bob/9", "/paper/bob/1", "/paper/Nobody/1", "/paper/%E0%A4%A/1", "/paper/Bob/01"]) assert.equal((await owner(path)).status, 404, path);
@@ -140,4 +141,84 @@ test("no MCP tool shows a share link, and the lists give each edition's address"
 
 test("a path that is not a page still starts a collection", async () => {
   assert.equal(await (await library.fetch(new Request("https://library/collect", { method: "POST" }))).text(), "ok");
+});
+
+// --- Puzzles and the trainer
+
+const FEN = "4k3/8/8/8/8/8/8/3K3R b - - 4 26";
+const puzzle = (game: string, ply: number, more = {}) => ({
+  id: `long-${game}-${ply}`, game: `long-${game}`, url: `https://www.chess.com/game/live/${game}`, played: "26... Kd7", played_line: "", fen: FEN, before: "4k3/8/8/8/8/8/8/4K2R w K - 3 26",
+  last: "Kd1", line: ["e8f8"], san: ["Kf8"], also_wins: null, mate_in: null, score: 4, rest: null, ...more,
+});
+const addPuzzles = () => {
+  const ideas = { step: { name: "Watch the king", ask: "Where can it go?" } };
+  const checklist = { questions: [{ letter: "K", name: "My own question", ask: "a", counts: "c" }], mistakes: [{ game: "long-7", played: "26... Kd7", letters: ["K"], text: "t" }] };
+  const set = (no: number, puzzles: unknown[]) => db.prepare("UPDATE editions SET body = ? WHERE player = 'Bob' AND no = ?").run(JSON.stringify({ ...edition("Bob", no, `Head ${no}.`), ideas, checklist, puzzles }), no);
+  set(1, [puzzle("7", 52)]);
+  set(2, [puzzle("7", 52, { idea: "step", why: "</script><b>It steps away." }), puzzle("8", 30)]);
+  db.prepare("INSERT INTO extra_puzzles VALUES ('Bob', '5-10', ?)").run(JSON.stringify({ ...puzzle("5", 10), id: "5-10" }));
+};
+const dataOf = (html: string) => JSON.parse(html.match(/<script type="application\/json" id="data">([^]*?)<\/script>/)![1]!);
+const post = (path: string, body: unknown, origin = ORIGIN) => owner(path, { method: "POST", headers: { origin, "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
+const result = (puzzle: string, seen: number, more = {}) => ({ puzzle, gap: 1, due: 4e12, seen, solved: 1, missed: 0, ...more });
+
+test("the trainer has each puzzle once, under the number in the game's address", async () => {
+  addPuzzles();
+  const data = dataOf(await (await owner("/paper/Bob/puzzles/solve")).text());
+  assert.deepEqual(data.puzzles.map((p: any) => [p.n, p.id, p.analyses]), [[1, "5-10", []], [2, "7-52", [1, 2]], [3, "8-30", [2]]]);
+  // An explanation that came later is used, and nothing in it ends the script.
+  assert.deepEqual([data.puzzles[1].why, data.puzzles[1].letters, data.questions.K], ["</script><b>It steps away.", ["K"], "My own question"]);
+  assert.equal(data.scope, null);
+  assert.deepEqual(dataOf(await (await owner("/paper/Bob/puzzles/solve?analysis=1")).text()).scope, ["7-52"]);
+  assert.match(await (await owner("/paper/Bob/puzzles/solve?analysis=9")).text(), /No puzzles here/);
+});
+
+test("the lists show every analysis and every puzzle, and hide an idea until its puzzle is tried", async () => {
+  const analyses = await (await owner("/paper/Bob/analyses")).text();
+  for (const part of ['href="/paper/Bob/1"', 'href="/paper/Bob/2"', "solve?analysis=1", "solve?analysis=2", "2 puzzles, 2 to solve today"]) assert.ok(analyses.includes(part), part);
+  assert.ok(!analyses.includes("Zed"));
+  const before = await (await owner("/paper/Bob/puzzles")).text();
+  assert.equal(before.match(/class="card"/g)!.length, 3);
+  assert.ok(!before.includes("Watch the king"));
+  assert.match(await (await owner("/paper/Bob/puzzles?by=analysis")).text(), /Not in an analysis/);
+  assert.match(await (await owner("/paper/Bob/2")).text(), /href="\/paper\/Bob\/puzzles\/solve\?analysis=2">Solve 2 puzzles from these games/);
+  assert.equal((await post("/paper/Bob/progress", { records: [result("7-52", 50, { solved: 0, missed: 1 })] })).status, 200);
+  const after = await (await owner("/paper/Bob/puzzles")).text();
+  assert.match(after, /Watch the king[^]*You missed 1 of 1/);
+});
+
+test("the newest result wins, and each player has their own", async () => {
+  const progress = async (player = "Bob") => (await (await owner(`/paper/${player}/progress`)).json() as any).progress;
+  await post("/paper/Bob/progress", { records: [result("7-52", 100, { gap: 2 }), result("8-30", 100)] });
+  await post("/paper/Bob/progress", { records: [result("7-52", 90, { gap: 0 })], clocks: false });
+  assert.deepEqual([(await progress())["7-52"].gap, (await progress())["8-30"].gap], [2, 1]);
+  assert.deepEqual(await progress("Zed%20Smith"), {});
+  assert.equal(dataOf(await (await owner("/paper/Bob/puzzles/solve")).text()).clocks, false);
+});
+
+test("progress is closed to strangers, other sites, unknown players and bad data", async () => {
+  const kept = () => db.prepare("SELECT * FROM progress").all();
+  const before = kept();
+  for (const path of ["/paper/Bob/progress", "/paper/Bob/puzzles", "/paper/Bob/puzzles/solve", "/paper/Bob/analyses", "/paper/trainer.js"]) assert.equal((await stranger(path)).status, 403, path);
+  assert.equal((await stranger("/paper/Bob/progress", { method: "POST", headers: { origin: ORIGIN }, body: "{}" })).status, 403);
+  assert.equal((await post("/paper/Bob/progress", { records: [result("7-52", 999)] }, "https://evil.test")).status, 403);
+  assert.equal((await post("/paper/Nobody/progress", { records: [result("7-52", 999)] })).status, 404);
+  for (const bad of ["no json", { records: [result("7 52", 999)] }, { records: [result("7-52", 999, { gap: 8 })] }, { records: [result("7-52", 1.5)] }, { records: [result("7-52", 999, { due: 9e15 })] }]) assert.equal((await post("/paper/Bob/progress", bad)).status, 400);
+  assert.equal((await owner("/paper/Bob/puzzles", { method: "POST", headers: { origin: ORIGIN } })).status, 405);
+  assert.deepEqual(kept(), before);
+});
+
+test("a shared analysis shows no puzzles, progress or way into the app", async () => {
+  await press("/paper/Bob/2/share");
+  const res = await stranger((await linkOn("/paper/Bob/2"))!), html = await res.text();
+  for (const hidden of ["/paper", "<nav", "puzzles/solve", "My own question", "It steps away"]) assert.ok(!html.includes(hidden), hidden);
+  assert.ok(!res.headers.get("content-security-policy")!.includes("connect-src"));
+});
+
+test("the browser files are the ones in web/", async () => {
+  const { assets } = await import("../web/build.ts");
+  assert.equal(readFileSync(new URL("../src/assets.ts", import.meta.url), "utf8"), assets(), "run: npm run web");
+  const res = await owner("/paper/trainer.js");
+  assert.match(res.headers.get("content-type")!, /javascript/);
+  new Function(await res.text());
 });
