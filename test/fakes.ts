@@ -23,7 +23,7 @@ export function directory(secrets: { OWNER?: string; CHESS_USERS?: string } = { 
 
 // A request to a library as the Worker sends it.
 export const from = (request: Request, caller: Partial<Caller> = {}): Request =>
-  withCaller(request, { player: "Bob", accounts: ["bob"], own: true, by: "Bob", players: ["Bob"], ...caller });
+  withCaller(request, { player: "Bob", accounts: ["bob"], own: true, by: "Bob", players: ["Bob"], newest: null, ...caller });
 
 export const signedIn = (email: string | undefined = "bob@example.com"): ExecutionContext =>
   ({ access: { aud: "app", getIdentity: async () => email && { email } } }) as unknown as ExecutionContext;

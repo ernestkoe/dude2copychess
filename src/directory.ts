@@ -67,6 +67,10 @@ export function open(sql: Sql, me: string, player: string, act: Act): string | n
   return linked.length > 0 ? row.library : null;
 }
 
+// A new player starts with this many games. Every later game is newer, so it is analyzed too.
+export const STARTS_WITH = 200;
+const newest = (row: Record<string, any>): number | null => (row.owner === 1 ? null : STARTS_WITH);
+
 // A library, and what to tell it about the person who asks.
 export interface Entry { library: string; caller: Caller }
 
@@ -77,14 +81,15 @@ const accountsOf = (sql: Sql, id: string): string[] =>
 export function enter(sql: Sql, me: Person, player: string | null, act: Act): Entry | null {
   const library = open(sql, me.id, player ?? me.name, act);
   if (library === null) return null;
-  const whose = sql.exec("SELECT id, name FROM people WHERE library = ?", library).toArray()[0]!;
+  const whose = sql.exec("SELECT id, name, owner FROM people WHERE library = ?", library).toArray()[0]!;
   const coached = me.coach ? sql.exec("SELECT p.name FROM links l JOIN people p ON p.id = l.player WHERE l.coach = ? ORDER BY p.name", me.id).toArray().map((row) => row.name as string) : [];
-  return { library, caller: { player: whose.name, accounts: accountsOf(sql, whose.id), own: whose.id === me.id, by: me.name, players: [me.name, ...coached] } };
+  return { library, caller: { player: whose.name, accounts: accountsOf(sql, whose.id), own: whose.id === me.id, by: me.name, players: [me.name, ...coached], newest: newest(whose) } };
 }
 
 // For work that no person asked for: collecting, and handing out games to analyze.
-function itself(sql: Sql, { id, name, library }: Record<string, any>): Entry {
-  return { library, caller: { player: name, accounts: accountsOf(sql, id), own: true, by: name, players: [name] } };
+function itself(sql: Sql, row: Record<string, any>): Entry {
+  const { id, name, library } = row;
+  return { library, caller: { player: name, accounts: accountsOf(sql, id), own: true, by: name, players: [name], newest: newest(row) } };
 }
 
 // The libraries that collect games. With a time, only those that are due by then.

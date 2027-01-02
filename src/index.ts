@@ -2,7 +2,7 @@
 // Any client may use it, if it sends the access key.
 // Not affiliated with chess.com.
 
-import { withCaller } from "./caller.ts";
+import { analyzesEveryone, withCaller } from "./caller.ts";
 import { type Act, directory, emailOf, type Entry } from "./directory.ts";
 import { people } from "./people.ts";
 import { callUpstream, UPSTREAM, type AppEnv } from "./upstream.ts";
@@ -150,8 +150,8 @@ async function mcp(request: Request, env: AppEnv, ctx: ExecutionContext): Promis
   return visit(env, found.entry, body === null ? request : again(request, body));
 }
 
-// The analysis job works for every player. It gets games from one library after another,
-// and each result goes back to the library that has the account.
+// The analysis job works for every player. They take turns, so that nobody's old games hold
+// up the game that someone else just played. Each result goes back to the library that has the account.
 async function analysis(request: Request, env: AppEnv, url: URL): Promise<Response> {
   if (request.method === "POST") {
     const body = await request.text();
@@ -161,20 +161,28 @@ async function analysis(request: Request, env: AppEnv, url: URL): Promise<Respon
     const entry = await directory(env, "libraryOf", account);
     return entry ? visit(env, entry, again(request, body)) : json({ error: "There is no such account." }, 404);
   }
-  const entries = await directory(env, "libraries");
+  const entries = (await directory(env, "libraries")).filter(({ caller }) => caller.newest === null || analyzesEveryone(env));
   if (request.method !== "GET" || entries.length === 1) return entries[0] ? visit(env, entries[0], request) : json({ waiting: 0, games: [] });
-  // A different player comes first each time.
+  // A different player comes first each time. Each gives their newest games, up to an equal
+  // share. What is left over goes to those who have more.
   const start = Math.floor(Math.random() * entries.length), asked = Number(url.searchParams.get("limit") ?? 20);
   let left = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), 50) : 20, waiting = 0;
   const games: unknown[] = [];
-  for (const entry of [...entries.slice(start), ...entries.slice(0, start)]) {
-    if (left === 0) break;
-    const res = await visit(env, entry, new Request(`${url.origin}/analysis?limit=${left}`));
-    if (!res.ok) { console.error(JSON.stringify({ message: "a library gave no games", status: res.status })); continue; }
-    const part = await res.json<{ waiting: number; games: unknown[] }>();
-    waiting += part.waiting;
-    games.push(...part.games);
-    left -= part.games.length;
+  let turn = [...entries.slice(start), ...entries.slice(0, start)];
+  for (const first of [true, false]) {
+    const more: Entry[] = [];
+    for (const [i, entry] of turn.entries()) {
+      if (left === 0) break;
+      const share = Math.ceil(left / (turn.length - i));
+      const res = await visit(env, entry, new Request(`${url.origin}/analysis?limit=${share}`));
+      if (!res.ok) { console.error(JSON.stringify({ message: "a library gave no games", status: res.status })); continue; }
+      const part = await res.json<{ waiting: number; games: unknown[] }>();
+      if (first) waiting += part.waiting;
+      games.push(...part.games);
+      left -= part.games.length;
+      if (part.games.length === share) more.push(entry);
+    }
+    turn = more;
   }
   return json({ waiting, games });
 }
@@ -309,7 +317,7 @@ export default {
         roster: (email) => directory(env, "roster", email),
         change: (email, deed, form) => directory(env, "change", email, deed, form),
         async erase(library) {
-          const nobody = { player: "", accounts: [], own: true, by: "", players: [] };
+          const nobody = { player: "", accounts: [], own: true, by: "", players: [], newest: null };
           const res = await visit(env, { library, caller: nobody }, new Request("https://library/erase", { method: "POST" }));
           if (!res.ok) throw new Error(`The library answered ${res.status}.`);
           await directory(env, "forget", library);

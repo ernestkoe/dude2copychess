@@ -7,8 +7,13 @@ export interface Caller {
   own: boolean; // the player asks, and not a coach
   by: string; // the name of who asks
   players: string[]; // all that this person may open, with themselves first
+  newest: number | null; // analyze only this many of the newest rapid games; null for all games
   token?: string; // for a new share link
 }
+
+// GitHub's terms allow its machines only for work on the repository's own software. So the
+// games of other players are analyzed only where the machines are Cloudflare's.
+export const analyzesEveryone = (env: object): boolean => "RUNNER" in env && env.RUNNER === "cloudflare";
 
 const HEADER = "x-ack-caller";
 

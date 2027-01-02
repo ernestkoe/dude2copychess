@@ -47,7 +47,7 @@ beforeEach(() => {
   const made = directory({ OWNER, CHESS_USERS: "bob1" });
   sql = made.sql;
   env = {
-    ACCESS_KEY: "key", ANALYSIS_KEY: "engine", DIRECTORY: made.binding,
+    ACCESS_KEY: "key", ANALYSIS_KEY: "engine", RUNNER: "cloudflare", DIRECTORY: made.binding,
     LIBRARY: { idFromName: (name: string) => name, get: (name: string) => ({ fetch: async (request: Request) => { const l = libraryNamed(name); l.visits.push(new URL(request.url).pathname); return l.library.fetch(request); } }) },
   } as unknown as typeof env;
   ann = addPerson(sql, "Ann", "ann@example.com", false);
@@ -327,4 +327,47 @@ test("through the tools, a coach notes and picks puzzles for the linked player o
   assert.match(await use("cy@example.com", "take_back", { puzzle: "9-ann1" }), /nothing of yours/);
   assert.match(await use("cy@example.com", "take_back", { puzzle: "7-48" }), /deleted/);
   assert.match(await use("ann@example.com", "take_back", { puzzle: "9-ann1" }), /deleted/);
+});
+
+const moreGames = (name: string, account: string, kind: string, from: number, to: number) => {
+  for (let n = from; n <= to; n++) insert(libraryNamed(name).sql, "games", { account, id: `${kind}-${account}-${n}`, month: "2026-12", ended_at: 1_798_000_000 + n, color: "white", result: "win", opponent: "x", rules: "chess", time_class: kind, moves: 9, pgn: "1. e4 *" });
+};
+const handOut = async (limit: number) => (await (await send(null, `/analysis?limit=${limit}`, { headers: { authorization: "Bearer engine" } })).json()) as { waiting: number; games: { account: string; id: string }[] };
+const tally = (games: { account: string }[]) => ["ann1", "bob1", "dan1"].map((a) => games.filter((g) => g.account === a).length);
+
+test("players take turns in the analysis, newest games first, and nothing is left unused", async () => {
+  moreGames("main", "bob1", "rapid", 1, 60);
+  moreGames(ann.id, "ann1", "rapid", 1, 60);
+  const { waiting, games } = await handOut(21);
+  // Dan has one game. The others share the rest.
+  assert.deepEqual([waiting, games.length, tally(games)[2]], [123, 21, 1]);
+  for (const n of tally(games).slice(0, 2)) assert.ok(n >= 7, String(tally(games)));
+  assert.ok(games.some((g) => g.id === "rapid-ann1-60") && games.some((g) => g.id === "rapid-bob1-60"));
+});
+
+test("a new player starts with the newest 200 rapid games, and the owner has all", async () => {
+  moreGames("main", "bob1", "blitz", 1, 5);
+  moreGames(ann.id, "ann1", "rapid", 1, 230);
+  moreGames(ann.id, "ann1", "blitz", 300, 305);
+  const first = await handOut(50);
+  assert.equal(first.waiting, 6 + 200 + 1);
+  const { sql: hers } = libraryNamed(ann.id);
+  const all: string[] = [];
+  for (let n = 0; n < 6; n++) all.push(...(n ? await handOut(50) : first).games.filter((g) => g.account === "ann1").map((g) => g.id));
+  assert.deepEqual([all.length, all.includes("rapid-ann1-31"), all.includes("rapid-ann1-30"), all.some((id) => id.startsWith("blitz"))], [200, true, false, false]);
+  // A game played later is analyzed too. An account that was taken off is not.
+  hers.exec("INSERT INTO analyses (account, id, analyzed_at) SELECT account, id, 1 FROM handed_out");
+  hers.exec("DELETE FROM handed_out");
+  moreGames(ann.id, "ann1", "rapid", 400, 400);
+  assert.deepEqual((await handOut(50)).games.filter((g) => g.account === "ann1").map((g) => g.id), ["rapid-ann1-400"]);
+  moreGames(ann.id, "ann1", "rapid", 401, 401);
+  claimAccount(sql, ann.id, "ann2"); approveAccount(sql, "ann2");
+  sql.exec("DELETE FROM accounts WHERE account = 'ann1'");
+  assert.equal(tally((await handOut(50)).games)[0], 0);
+});
+
+test("without machines at Cloudflare, only the owner's games are handed out", async () => {
+  (env as { RUNNER?: string }).RUNNER = "github";
+  const { games } = await handOut(50);
+  assert.deepEqual(tally(games), [0, 1, 0]);
 });
