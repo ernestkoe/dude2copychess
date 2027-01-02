@@ -107,7 +107,11 @@ Stockfish needs more computing time than a Worker has, so it runs somewhere else
 
 This path has its own key, so that the job cannot use the rest of the Worker. Make a key and set it as the secret `ANALYSIS_KEY`. Without that secret, the path is closed.
 
-The Worker can also start the job, if the job is a GitHub Actions workflow named `analyze.yml` that can be started by hand and takes `minutes` as an input. It starts a short run when it finds a new game, and a longer one every three hours while older games wait. It starts nothing when every game is analyzed. For this, set two secrets:
+The Worker can also start the job when games wait, and it starts nothing when every game is analyzed. The setting `RUNNER` in `wrangler.jsonc` says what it starts:
+
+**`cloudflare`** is for machines in Cloudflare Containers. The Worker calls `start({ key, machines, minutes })` on a second Worker, which is bound as `STOCKFISH` and is not part of this repository. It asks for one machine for every 20 games, up to 10. If you have no such Worker, take the `services` line out of `wrangler.jsonc`, or the deploy fails.
+
+**`github`** is for a GitHub Actions workflow named `analyze.yml` that can be started by hand and takes `minutes` as an input. It gets a short run for a new game, and a longer one every three hours while older games wait. GitHub's terms only allow jobs that have to do with the repository's own software. For this, set two secrets:
 
 - `RUNNER_REPO` is the repository with the workflow, as `OWNER/NAME`.
 - `RUNNER_TOKEN` is a fine-grained GitHub token for only that repository, with the permission **Actions: Read and write**.
