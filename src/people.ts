@@ -2,7 +2,7 @@
 // the owner everyone who may come in. The directory decides what each person may do.
 
 import type { Deed, Roster } from "./directory.ts";
-import { document_, esc, map, messagePage, PAPER, SHORT } from "./paper.ts";
+import { document_, esc, homePath, map, messagePage, PAPER, SHORT } from "./paper.ts";
 import { respond } from "./web.ts";
 
 export interface Desk {
@@ -51,11 +51,11 @@ export function peoplePage(r: Roster, problem = ""): string {
 ${form("account add", {}, field("account", "chess.com username", USERNAME), "Add this account")}
 <p class="small">Only add your own accounts. ${me.owner ? "" : `${esc(r.owner)} approves each one before its games are collected. `}If you take one off, its games are no longer collected, and agents no longer see them. Saved analyses stay.</p></section>
 <section class="section stack g14"><h2 class="h26">Your coaches</h2>
-<p>A coach can read your games, analyses, puzzles and progress, and can add analyses. A coach cannot change your progress or share anything. You can end this at any time.</p>
+<p>A coach can read your games, analyses, puzzles and progress, and can add analyses, puzzles and notes. A coach cannot change your progress or share anything. You can end this at any time.</p>
 <div>${map(r.coaches, (name) => `<div class="line"><b>${esc(name)}</b>${form("coach end", { name }, "", "End", `End coaching by ${name}`)}</div>`)}</div>
 ${form("coach link", {}, field("name", "Name of the coach", 'maxlength="40"'), "Let this coach in")}
 ${me.owner ? "" : `<p class="small">${esc(r.owner)} runs this app. In the app, ${esc(r.owner)} sees your games only if you add them as your coach. Whoever runs the app could also open its database by hand.</p>`}</section>
-${me.coach || r.players.length ? `<section class="section stack g14"><h2 class="h26">Players you coach</h2><div>${map(r.players, (name) => `<div class="line"><b>${esc(name)}</b>${form("player leave", { name }, "", "Stop coaching", `Stop coaching ${name}`)}</div>`) || "<p>None yet. A player adds you on their own page, with your name as it is written above.</p>"}</div></section>` : ""}
+${me.coach || r.players.length ? `<section class="section stack g14"><h2 class="h26">Players you coach</h2><div>${map(r.players, (name) => `<div class="line"><a class="semi tap" href="${esc(homePath(name, { own: false, players: [] }))}">${esc(name)}</a>${form("player leave", { name }, "", "Stop coaching", `Stop coaching ${name}`)}</div>`) || "<p>None yet. A player adds you on their own page, with your name as it is written above.</p>"}</div></section>` : ""}
 ${r.people ? everyone(r) : ""}</main>`, STYLE);
 }
 

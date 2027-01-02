@@ -264,7 +264,7 @@ test("without a Cloudflare Access sign-in no owner page opens, whatever is sent"
 
 test("the owner reads the pages, and writes only with the right method and origin", async () => {
   signIn();
-  for (const path of ["/paper", "/paper/", "/paper/Bob/1", "/paper/Bob/1/"]) {
+  for (const path of ["/paper", "/paper/", "/paper/Bob", "/paper/Bob/1", "/paper/Bob/1/"]) {
     for (const method of ["GET", "HEAD"]) assert.equal(await (await bare(path, { method })).text(), "library");
     for (const method of ["POST", "PUT", "DELETE", "OPTIONS"]) {
       const res = await bare(path, { method, headers: { origin: "https://proxy.test" } });
@@ -286,7 +286,7 @@ test("the owner reads the pages, and writes only with the right method and origi
   }
   assert.equal(library.length, 0);
   assert.equal(await (await bare("/paper/Bob/1/share", { method: "POST", headers: { origin: "https://proxy.test" } })).text(), "library");
-  for (const path of ["/paper/%zz/1", "/paper/Bob/0", "/paper/Bob/x", "/paper/Bob", "/paper/Bob/1/other"]) {
+  for (const path of ["/paper/%zz/1", "/paper/Bob/0", "/paper/Bob/x", "/paper/Bob/x/notes", "/paper/Bob/1/other"]) {
     const res = await bare(path);
     assert.equal(res.status, 404, path);
     assertPageHeaders(res, path);

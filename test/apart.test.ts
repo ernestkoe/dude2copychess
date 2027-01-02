@@ -34,6 +34,8 @@ function fill(name: string, player: string, account: string) {
     player, no: 1, date: "2026-12-31", lead: { head: secret, text: "Text.", confidence: "Firm." }, briefs: [], checks: [], method: [], positions: [],
     puzzles: [{ id: `game-${account}-5`, game: `game-${account}`, url: "https://www.chess.com/game/live/7", played: "3. Ng5", fen: "4k3/8/8/8/8/8/8/4K2R w K - 3 26", before: "4k3/8/8/8/8/8/8/4K2R b K - 3 24", last: "Kh8", line: [], san: ["Kf8"], also_wins: null, mate_in: null, score: 4.4, rest: null, why: secret }],
   }) });
+  insert(sql, "notes", { text: secret, by: player, at: 1 });
+  insert(sql, "picks", { id: `9-${account}`, puzzle: JSON.stringify({ id: `9-${account}`, url: null, fen: "4k3/8/8/8/8/8/8/4K2R w K - 3 26", played: "1. a3" }), why: secret, by: player, at: 1, after: 0 });
   insert(sql, "progress", { player, puzzle: `of-${secret}`, gap: 1, due: 1, seen: 1, solved: 1, missed: 0 });
 }
 
@@ -63,8 +65,8 @@ async function rpc(email: string, method: string, params: object) {
   const body = await res.text();
   return { status: res.status, text: body, ...JSON.parse(body.match(/^data: (.*)$/m)?.[1] ?? body) };
 }
-const PAGES = ["", "/1", "/1/puzzles.pgn", "/analyses", "/puzzles", "/puzzles/solve", "/progress"];
-const TOOLS = { find_games: {}, get_games: { ids: ["game-ann1", "game-bob1", "game-dan1"] }, get_analysis: { ids: ["game-ann1"] }, summarize_games: { group_by: "opponent" }, find_mistakes: {}, summarize_mistakes: {}, edition_numbers: {}, read_editions: { no: 1 }, read_puzzles: {}, collection_status: {} };
+const PAGES = ["", "/1", "/notes", "/1/puzzles.pgn", "/analyses", "/puzzles", "/puzzles/solve", "/progress"];
+const TOOLS = { find_games: {}, get_games: { ids: ["game-ann1", "game-bob1", "game-dan1"] }, get_analysis: { ids: ["game-ann1"] }, summarize_games: { group_by: "opponent" }, find_mistakes: {}, summarize_mistakes: {}, edition_numbers: {}, read_editions: { no: 1 }, read_puzzles: {}, read_notes: {}, collection_status: {} };
 const others = (text: string, mine: string[]) => ["bob1", "ann1", "dan1"].filter((a) => !mine.includes(a) && text.includes(`secret-of-${a}`));
 
 test("each person reads their own pages, and nobody else's", async () => {
@@ -265,4 +267,64 @@ test("removing a person closes the way in first, and then deletes what was their
   assert.deepEqual(erased, [ann.id]);
   assert.ok(!(await people("bob@example.com")).includes("Ann"));
   assert.ok(!["people", "logins", "accounts", "links", "share_links"].some((name) => JSON.stringify(table(name)).includes(ann.id)));
+});
+
+test("a coach sees whose pages these are, and the trainer neither shows nor keeps the coach's results as the player's", async () => {
+  linkCoach(sql, ann.id, "Cy");
+  const page = async (email: string, path: string) => (await send(email, path)).text();
+  const own = await page("cy@example.com", "/paper"), front = await page("cy@example.com", "/paper/Ann");
+  assert.match(own, /No game analysis yet[^]*Players you coach:[^]*href="\/paper\/Ann"/);
+  assert.match(front, /reading the pages of <b>Ann<\/b> as a coach[^]*href="\/paper">Back to Cy[^]*Puzzles from Ann’s games/);
+  for (const html of [front, await page("cy@example.com", "/paper/Ann/1"), await page("cy@example.com", "/paper/Ann/puzzles")]) {
+    assert.match(html, /<nav[^>]*><a href="\/paper\/Ann"/);
+    assert.ok(!html.includes('href="/people"'));
+  }
+  const data = async (email: string) => JSON.parse((await page(email, "/paper/Ann/puzzles/solve")).match(/id="data">([^]*?)<\/script>/)![1]!);
+  const seen = await data("cy@example.com"), hers = await data("ann@example.com");
+  assert.deepEqual([seen.save, seen.name, seen.progress], [null, "Ann", {}]);
+  assert.deepEqual([hers.save, hers.name, Object.keys(hers.progress)], ["/paper/Ann/progress", null, ["of-secret-of-ann1"]]);
+  assert.ok(!(await page("ann@example.com", "/paper")).includes('class="switch"'));
+});
+
+test("player and coach write notes, and a coach deletes only their own", async () => {
+  linkCoach(sql, ann.id, "Cy");
+  const write = (email: string | null, form: Record<string, string>, origin = ORIGIN) => send(email, "/paper/Ann/notes", { method: "POST", headers: { origin }, body: new URLSearchParams(form) });
+  const notes = () => libraryNamed(ann.id).sql.exec("SELECT id, by, text FROM notes ORDER BY id").toArray().map((n) => [n.id, n.by, n.text]);
+  const first = notes();
+  assert.equal((await write("dan@example.com", { text: "x" })).status, 404);
+  assert.equal((await write("bob@example.com", { text: "x" })).status, 404);
+  assert.equal((await write(null, { text: "x" })).status, 403);
+  assert.equal((await write("cy@example.com", { text: "x" }, "https://evil.test")).status, 403);
+  for (const text of ["", " ", "x".repeat(2001)]) assert.equal((await write("cy@example.com", { text })).status, 400);
+  assert.equal((await write("cy@example.com", { delete: "1" })).status, 400);
+  assert.deepEqual(notes(), first);
+  assert.equal((await write("cy@example.com", { text: "Look at <b>the</b>\r\nknight." })).status, 303);
+  assert.deepEqual(notes()[1], [2, "Cy", "Look at <b>the</b>\nknight."]);
+  assert.match(await (await send("ann@example.com", "/paper")).text(), /<b>Cy<\/b>[^]*Look at &lt;b&gt;the/);
+  await write("cy@example.com", { delete: "2" });
+  await write("ann@example.com", { delete: "1" });
+  assert.deepEqual(notes(), []);
+});
+
+test("through the tools, a coach notes and picks puzzles for the linked player only", async () => {
+  linkCoach(sql, ann.id, "Cy");
+  const { sql: hers } = libraryNamed(ann.id);
+  const made = { before: "4k3/8/8/8/8/8/8/4K2R b K - 3 24", last: "Kh8", line: ["e1f1"], san: ["Kf1"], also_wins: null, mate_in: null, score: 4, rest: null };
+  insert(hers, "mistakes", { account: "ann1", id: "game-ann1", ply: 48, mine: 1, severity: "blunder", phase: "endgame", kind: "other", piece: "king", played: "25. Ke2", best: "Kf1", played_line: "", best_line: "", score_before: "1", score_after: "0", win_drop: 30, fen: "4k3/8/8/8/8/8/8/4K2R w K - 3 25", puzzle: JSON.stringify(made) });
+  const use = async (email: string, name: string, args: object) => (await rpc(email, "tools/call", { name, arguments: { player: "Ann", ...args } })).text as string;
+  const pick = { puzzles: [{ game: "game-ann1", played: "25. Ke2", why: "Count the checks." }, { game: "game-ann1", played: "1. e4" }] };
+  for (const [name, args] of Object.entries({ add_note: { text: "x" }, pick_puzzles: pick, take_back: { note: 1 } })) assert.match(await use("dan@example.com", name, args), /There is no player/);
+  const answer = await use("cy@example.com", "pick_puzzles", pick);
+  assert.match(answer, /\[\\"7-48\\"\]/);
+  assert.match(answer, /gives no fair puzzle/);
+  const html = await (await send("ann@example.com", "/paper/Ann/puzzles/solve")).text(), data = JSON.parse(html.match(/id="data">([^]*?)<\/script>/)![1]!);
+  assert.deepEqual(data.puzzles.at(-1).picked, { by: "Cy", why: "Count the checks." });
+  assert.match(await (await send("ann@example.com", "/paper/Ann/puzzles")).text(), /Picked by Cy/);
+  for (const [about, which, ok] of [["analysis", "1", true], ["analysis", "9", false], ["game", "game-ann1", true], ["game", "game-dan1", false], ["puzzle", "7-48", true], ["puzzle", "no", false]] as const) {
+    assert.equal(/saved/.test(await use("cy@example.com", "add_note", { text: "See this.", about, which })), ok, `${about} ${which}`);
+  }
+  assert.match(await use("ann@example.com", "read_notes", {}), /See this[^]*Count the checks/);
+  assert.match(await use("cy@example.com", "take_back", { puzzle: "9-ann1" }), /nothing of yours/);
+  assert.match(await use("cy@example.com", "take_back", { puzzle: "7-48" }), /deleted/);
+  assert.match(await use("ann@example.com", "take_back", { puzzle: "9-ann1" }), /deleted/);
 });

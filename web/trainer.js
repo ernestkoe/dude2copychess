@@ -11,17 +11,19 @@ let rec=DATA.progress,cur=null,run=0,focusSq='e4',practice=null;
 /* ---------- progress: one small record per puzzle {gap,due,seen,solved,missed} ---------- */
 // A result that could not be sent waits in this browser, and goes along with the next one.
 const KEY='ack-unsent:'+DATA.save;let unsent={},saving=Promise.resolve();
-try{unsent=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch{}
+// A coach tries the puzzles of a player. Then DATA.save is empty, and nothing is kept or sent.
+const OWN=!!DATA.save;
+if(OWN)try{unsent=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch{}
 const keepLocal=()=>{try{Object.keys(unsent).length?localStorage.setItem(KEY,JSON.stringify(unsent)):localStorage.removeItem(KEY)}catch{}};
 const merge=(from)=>{for(const k in from)if(!rec[k]||from[k].seen>rec[k].seen)rec[k]=from[k]};
 merge(unsent);
-const post=body=>fetch(DATA.save,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),redirect:'error'}).then(r=>{if(!r.ok)throw r.status});
+const post=body=>!OWN?Promise.resolve():fetch(DATA.save,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),redirect:'error'}).then(r=>{if(!r.ok)throw r.status});
 const send=()=>saving=saving.then(async()=>{
  const now={...unsent};if(!Object.keys(now).length)return;
  try{await post({records:Object.entries(now).slice(0,500).map(([puzzle,r])=>({puzzle,...r}))});for(const k in now)if(unsent[k]===now[k])delete unsent[k];keepLocal();$('trouble').hidden=true}
  catch{$('trouble').hidden=false}
 });
-const save=(id,r)=>{rec[id]=unsent[id]={...r,seen:Date.now()};keepLocal();send()};
+const save=(id,r)=>{rec[id]={...r,seen:Date.now()};if(!OWN)return;unsent[id]=rec[id];keepLocal();send()};
 const get=id=>rec[id]||{gap:0,due:0,seen:0,solved:0,missed:0};
 const isDue=p=>get(p.id).due<=Date.now();
 const day=n=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+n);return+d};
@@ -101,13 +103,15 @@ function finish(san){
  if(cur.missed)back='You will see this one again before you finish today.';
  else if(due){const gap=cur.hinted?1:Math.min(7,r.gap+1);save(p.id,{...r,gap,due:day(GAPS[gap]),solved:r.solved+1});back=`It comes back ${when(get(p.id).due)}.`}
  else back=`That was practice. It still comes back ${when(r.due)}.`;
+ if(!OWN)back='';
  const g=new Chess(p.fen),key=mv(g,p.line[0]).san;
  const why=p.mate_in?`${key} forces checkmate in\u00a0${p.mate_in}.`:`After ${key}, ${side(p)} is ${p.score<1.5?'a little better':`ahead by about ${Math.round(p.score)} pawns`}.`;
  say('good',cur.missed?'That\u2019s the move.':'Right.',why,
   idea?`<div class="idea"><h3>${esc(idea.name)}</h3><p>${esc(idea.why)}</p><p><b>Ask yourself:</b> ${esc(idea.ask)}</p></div>`:'',
-  `<p>In the game you played ${esc(p.played)}${p.clock&&showClocks?' '+took(p.clock.spent):''}. ${/^https:\/\//.test(p.url)?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Open the game</a>`:''}${p.analyses.length?` <a href="${esc(DATA.analysis+p.analyses.at(-1))}">Read analysis No. ${p.analyses.at(-1)}</a>`:''}</p>`,
+  p.picked?`<p><b>${esc(p.picked.by)} picked this puzzle.</b> ${esc(p.picked.why||'')}</p>`:'',
+  `<p>In the game ${OWN?'you':esc(DATA.name)} played ${esc(p.played)}${p.clock&&showClocks?' '+took(p.clock.spent):''}. ${/^https:\/\//.test(p.url)?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Open the game</a>`:''}${p.analyses.length?` <a href="${esc(DATA.analysis+p.analyses.at(-1))}">Read analysis No. ${p.analyses.at(-1)}</a>`:''}</p>`,
   p.rest&&!cur.g.in_checkmate()?`<p class="small">How it ends: ${esc(p.rest)}</p>`:'',
-p.letters?.length?`<p class="small">On your checklist: ${esc(p.letters.map(l=>DATA.questions[l]?`${l}, ${DATA.questions[l]}`:l).join('; '))}.</p>`:'',`<p><b>${esc(back)}</b></p>`);
+p.letters?.length?`<p class="small">On your checklist: ${esc(p.letters.map(l=>DATA.questions[l]?`${l}, ${DATA.questions[l]}`:l).join('; '))}.</p>`:'',back&&`<p><b>${esc(back)}</b></p>`);
  $('head').textContent='Solved';$('sub').textContent='';left();
  const more=practice?practice.length:SCOPE.some(isDue);$('next').textContent=more?'Next puzzle':'Finish';btn(true,false,false);
 }
@@ -189,18 +193,18 @@ $('keys').addEventListener('keydown',e=>{
 /* ---------- what comes next ---------- */
 // The page can be opened for some of the puzzles only, such as those of one analysis.
 const SCOPE=DATA.scope?PUZ.filter(p=>DATA.scope.includes(p.id)):PUZ;
-const about=p=>{$('about').textContent=`Puzzle ${p.n}`+(p.opponent?`, from your game against ${p.opponent}`:'')};
-function left(){const all=PUZ.filter(isDue).length,mark=document.querySelector('nav .due');if(mark){mark.textContent=all;mark.hidden=!all}
- const n=practice?practice.length:SCOPE.filter(isDue).length;$('left').textContent=practice?(n?`${n} more to practice`:'Last one'):n?`${n} to solve today`:'None left today'}
+const about=p=>{$('about').textContent=`Puzzle ${p.n}`+(p.opponent?`, from ${OWN?'your':DATA.name+'\u2019s'} game against ${p.opponent}`:'')};
+function left(){const all=PUZ.filter(isDue).length,mark=OWN&&document.querySelector('nav .due');if(mark){mark.textContent=all;mark.hidden=!all}
+ const n=practice?practice.length:SCOPE.filter(isDue).length;$('left').textContent=practice?(n?`${n} more to practice`:'Last one'):OWN?n?`${n} to solve today`:'None left today':`${n} left to try`}
 function next(){
  if(practice){const p=practice.shift();if(p)return start(p);practice=null}
  const due=SCOPE.filter(isDue).sort((a,b)=>get(a.id).seen-get(b.id).seen),p=due.find(p=>p!=cur?.p)||due[0];
  if(p)return start(p);
  run++;const others=SCOPE==PUZ?0:PUZ.filter(isDue).length,n=Math.min(...SCOPE.map(p=>get(p.id).due));
- $('head').textContent='Done for today';$('sub').textContent=$('about').textContent='';
- say('good','Nothing left to solve'+(SCOPE==PUZ?'.':' here.'),`The next one comes back ${when(n)}.`,
+ $('head').textContent=OWN?'Done for today':'That was the last one';$('sub').textContent=$('about').textContent='';
+ say('good','Nothing left to solve'+(SCOPE==PUZ?'.':' here.'),OWN?`The next one comes back ${when(n)}.`:'',
   `<div class="row">${others?`<a class="btn dark" href="${esc(DATA.solve)}">Solve ${others} other ${others==1?'puzzle':'puzzles'}</a>`:''}<button type="button" id="practice">Practice ${SCOPE==PUZ?'all':'these'} again</button><a class="btn" href="${esc(DATA.all)}">See all puzzles</a></div>`,
-  '<p class="small">Practice never makes a gap longer. A miss in practice does bring the puzzle back.</p>');
+  OWN&&'<p class="small">Practice never makes a gap longer. A miss in practice does bring the puzzle back.</p>');
  $('practice').onclick=()=>{practice=[...SCOPE];cur=null;next()};
  if(cur){cur.busy=true;cur.done=true;cur.sel=null}else{cur={p:SCOPE[0],g:new Chess(SCOPE[0].fen),busy:true,done:true};draw()}
  clocks();btn(false,false,false);left();
@@ -210,7 +214,7 @@ $('hint').onclick=()=>{if(!cur||cur.busy)return;cur.hinted=true;$('hint').hidden
 $('show').onclick=()=>{if(!cur||cur.busy)return;miss();cur.sel=null;cur.hint=cur.p.line[cur.i];draw();say('bad','Here it is.','Play the move on the board to go on.');$('show').hidden=$('hint').hidden=true};
 $('again').onclick=()=>{if(cur&&!cur.busy&&cur.i==0){run++;const h=cur.hint;opening().then(()=>{if(h&&cur.i==0&&!cur.busy){cur.hint=h;draw();$('show').hidden=$('hint').hidden=true}})}};
 // Coming back to the page, perhaps a day later: another device may have solved some.
-document.addEventListener('visibilitychange',()=>{if(document.hidden)return;send();
+document.addEventListener('visibilitychange',()=>{if(document.hidden||!OWN)return;send();
  fetch(DATA.save,{redirect:'error'}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;merge(d.progress);if(cur?.done&&$('next').hidden&&!practice&&SCOPE.some(isDue))next();else left()}).catch(()=>{})});
 
 send();

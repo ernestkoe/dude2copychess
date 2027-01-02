@@ -3,7 +3,8 @@
 
 import type { Issue } from "./editions.ts";
 import type { Ideas } from "./ideas.ts";
-import { document_, editionPath, esc, longDate, map, nav, PAPER, plural, sectionPath, SHORT } from "./paper.ts";
+import { LONGEST_NOTE, type Note } from "./notes.ts";
+import { document_, editionPath, esc, homePath, longDate, map, nav, PAPER, plural, sectionPath, SHORT, switcher, type Viewer } from "./paper.ts";
 import { PIECES } from "./pieces.ts";
 import { GAPS, type Progress } from "./progress.ts";
 import type { Trained } from "./puzzles.ts";
@@ -11,7 +12,10 @@ import type { Trained } from "./puzzles.ts";
 export interface Shelf {
   player: string; issues: Issue[]; puzzles: Trained[]; ideas: Ideas; questions: Record<string, string>;
   progress: Record<string, Progress>; clocks: boolean; now: number;
+  notes: Note[]; viewer: Viewer; by: string;
 }
+
+const whose = (s: Shelf): string => (s.viewer.own ? "your" : `${esc(s.player)}’s`);
 
 const NEW: Progress = { gap: 0, due: 0, seen: 0, solved: 0, missed: 0 };
 const progressOf = (s: Shelf, p: Trained): Progress => s.progress[p.id] ?? NEW;
@@ -56,7 +60,7 @@ function card(s: Shelf, p: Trained): string {
     : `<span data-back="${r.due}">Comes back ${longDate(new Date(r.due).toISOString().slice(0, 10))}</span>`;
   return `<a class="card" href="${esc(sectionPath(s.player, "puzzles/solve"))}?puzzle=${esc(p.id)}">${smallBoard(p.fen)}
 <span class="semi">Puzzle ${number}</span><span class="small">${side(p)} to move</span>${p.opponent ? `<span class="small">Against ${esc(p.opponent)}, ${dayOf(p.ended_at)}</span>` : ""}
-<span class="s14">${state}</span><span class="steps" role="img" aria-label="Step ${r.gap} of ${GAPS.length - 1}">${map(GAPS.slice(1), (_, i) => `<i${i < r.gap ? ' class="on"' : ""}></i>`)}</span></a>`;
+${p.picked ? `<span class="small">Picked by ${esc(p.picked.by)}</span>` : ""}<span class="s14">${state}</span><span class="steps" role="img" aria-label="Step ${r.gap} of ${GAPS.length - 1}">${map(GAPS.slice(1), (_, i) => `<i${i < r.gap ? ' class="on"' : ""}></i>`)}</span></a>`;
 }
 
 // --- The pages
@@ -70,6 +74,7 @@ const STYLE = `
 .mini{display:block;width:100%;margin-bottom:6px}
 .steps{display:flex;gap:3px;margin-top:3px}.steps i{width:14px;height:7px;border:1px solid #161616;background:#FFFFFF}.steps i.on{background:#35546E}
 .group{display:flex;flex-direction:column;gap:16px;border-top:1px solid #161616;padding-top:16px}
+.note{border-top:1px solid #161616;padding:12px 0}.note .serif{white-space:pre-line;max-width:34em}
 .front{display:grid;gap:28px 40px;grid-template-columns:minmax(0,1fr)}.front .mini{max-width:330px}
 .entry{display:grid;grid-template-columns:minmax(0,1fr);gap:6px 24px;align-items:start;border-top:1px solid #161616;padding:18px 0}
 .entry h2 a,.lead-link{text-decoration:none}.entry h2 a:hover,.lead-link:hover{text-decoration:underline;text-decoration-thickness:1px}
@@ -79,7 +84,7 @@ const STYLE = `
 `;
 
 const bar = (s: Shelf, here: Parameters<typeof nav>[1]): string =>
-  `<header class="bar"><a class="brand" href="/paper" aria-label="${PAPER}"><span>${PAPER}</span><abbr>${SHORT}</abbr></a>${nav(s.player, here, due(s))}</header>`;
+  `<header class="bar"><a class="brand" href="${esc(homePath(s.player, s.viewer))}" aria-label="${PAPER}"><span>${PAPER}</span><abbr>${SHORT}</abbr></a>${nav(s.player, here, due(s), s.viewer)}</header>${s.viewer.own ? "" : switcher(s.player, s.viewer)}`;
 const page = (title: string, body: string, style = "") => document_(`${SHORT}, ${esc(title)}`, body, STYLE + style);
 
 // Days are the reader's own, and a page that the browser kept is read again.
@@ -93,6 +98,7 @@ addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
 </script>`;
 
 const solveButton = (s: Shelf, puzzles: Trained[], query: string, dark = true): string => {
+  if (!s.viewer.own) return puzzles.length ? `<a class="btn" href="${esc(sectionPath(s.player, "puzzles/solve") + query)}">Try ${plural(puzzles.length, "puzzle")}</a>` : "";
   const n = due(s, puzzles), cls = dark && n ? "btn dark" : "btn";
   return puzzles.length ? `<a class="${cls}" href="${esc(sectionPath(s.player, "puzzles/solve") + query)}">${n ? `Solve ${plural(n, "puzzle")}` : `Practice ${plural(puzzles.length, "puzzle")}`}</a>` : "";
 };
@@ -100,17 +106,36 @@ const solveButton = (s: Shelf, puzzles: Trained[], query: string, dark = true): 
 export function homePage(s: Shelf, nonce: string): string {
   const [latest, ...older] = s.issues, waiting = s.puzzles.filter((p) => isDue(s, p));
   const next = [...(waiting.length ? waiting : s.puzzles)].sort((a, b) => progressOf(s, a).seen - progressOf(s, b).seen)[0];
-  return page("Front page", `<header class="stack"><div class="masthead">${PAPER}</div>${nav(s.player, "home", waiting.length)}<div class="dateline"><b>${esc(s.player)}</b><span>${s.issues.length} ${s.issues.length === 1 ? "analysis" : "analyses"}, ${plural(s.puzzles.length, "puzzle")}</span><a href="/people">Accounts and coaches</a></div></header>
+  return page("Front page", `<header class="stack"><div class="masthead">${PAPER}</div>${nav(s.player, "home", waiting.length, s.viewer)}${switcher(s.player, s.viewer)}<div class="dateline"><b>${esc(s.player)}</b><span>${s.issues.length} ${s.issues.length === 1 ? "analysis" : "analyses"}, ${plural(s.puzzles.length, "puzzle")}</span>${s.viewer.own ? '<a href="/people">Accounts and coaches</a>' : ""}</div></header>
 <main class="front">
 <section class="stack g14"><b>Latest game analysis</b>
 ${latest ? `<h1 class="big"><a class="lead-link" href="${esc(editionPath(s.player, latest.no))}">${esc(latest.headline)}</a></h1><p>No. ${latest.no}, ${longDate(latest.date)}</p>
 <div class="buttons"><a class="btn" href="${esc(editionPath(s.player, latest.no))}">Read the analysis</a></div>` : ""}
-${older.length ? `<div class="stack" style="margin-top:18px"><h2 class="h24" style="padding-bottom:10px">Before that</h2>${map(older.slice(0, 4), (i) => `<a class="issue" style="padding-inline:0" href="${esc(editionPath(s.player, i.no))}"><b>No. ${i.no}</b><span>${longDate(i.date)}</span><span class="headline">${esc(i.headline)}</span></a>`)}</div>` : ""}</section>
-<section class="stack g14"><b>Puzzles from your games</b>
+${older.length ? `<div class="stack" style="margin-top:18px"><h2 class="h24" style="padding-bottom:10px">Before that</h2>${map(older.slice(0, 4), (i) => `<a class="issue" style="padding-inline:0" href="${esc(editionPath(s.player, i.no))}"><b>No. ${i.no}</b><span>${longDate(i.date)}</span><span class="headline">${esc(i.headline)}</span></a>`)}</div>` : ""}
+${s.notes.length || !s.viewer.own ? `<div class="stack g10" style="margin-top:18px"><h2 class="h24">Notes</h2>${map(s.notes.slice(0, 3), (n) => note(s, n))}<p><a class="tap" href="${esc(sectionPath(s.player, "notes"))}">${s.viewer.own ? "All notes" : "All notes, and write one"}</a></p></div>` : ""}</section>
+<section class="stack g14"><b>Puzzles from ${whose(s)} games</b>
 <h2 class="h38">${!s.puzzles.length ? "No puzzles yet" : waiting.length ? `${waiting.length} to solve today` : "None left today"}</h2>
 ${next ? `<div class="buttons">${solveButton(s, s.puzzles, "")}<a class="btn" href="${esc(sectionPath(s.player, "puzzles"))}">See all puzzles</a></div>${smallBoard(next.fen)}` : "<p>The next analysis of single games adds its puzzles here.</p>"}</section>
 </main>${next ? SHAPES : ""}${DAYS(nonce)}`);
 }
+
+// What a note is about, as a link if there is a page for it.
+const subject = (s: Shelf, n: Note): string => {
+  if (n.about === "analysis") return `, about <a href="${esc(editionPath(s.player, Number(n.which)))}">analysis No. ${esc(n.which)}</a>`;
+  if (n.about === "puzzle") return `, about <a href="${esc(sectionPath(s.player, "puzzles/solve"))}?puzzle=${esc(encodeURIComponent(n.which!))}">a puzzle</a>`;
+  return n.about === "game" ? ", about one game" : "";
+};
+const note = (s: Shelf, n: Note, more = ""): string => `<div class="note"><p class="small"><b>${esc(n.by)}</b>, ${longDate(new Date(n.at * 1000).toISOString().slice(0, 10))}${subject(s, n)}</p><p class="serif s19">${esc(n.text)}</p>${more}</div>`;
+
+export const notesPage = (s: Shelf, problem = ""): string => {
+  const path = esc(sectionPath(s.player, "notes"));
+  return page("Notes", `${bar(s, "")}
+<main class="stack g20"><h1>Notes</h1>${problem && `<p class="red semi" role="alert">${esc(problem)}</p>`}
+<p>Notes are for ${s.viewer.own ? "you and your coaches" : `${esc(s.player)} and all of ${esc(s.player)}’s coaches`}. They are not on shared pages.</p>
+<form method="post" action="${path}" class="stack g10"><label class="stack g5">Write a note<textarea name="text" rows="5" maxlength="${LONGEST_NOTE}" required></textarea></label><div class="buttons"><button class="btn dark" type="submit">Save the note</button></div></form>
+<div>${map(s.notes, (n) => note(s, n, s.viewer.own || n.by === s.by ? `<form method="post" action="${path}"><input type="hidden" name="delete" value="${n.id}"><button class="btn" type="submit" aria-label="Delete the note of ${esc(n.by)}">Delete</button></form>` : ""))}</div></main>`,
+    ".note form{margin-top:6px}textarea{font:inherit;box-sizing:border-box;width:100%;max-width:640px;padding:10px;border:1px solid #161616;background:#FFFFFF;color:#161616}textarea:focus-visible{outline:3px solid #161616;outline-offset:3px}");
+};
 
 export const analysesPage = (s: Shelf): string => page("Analyses", `${bar(s, "analyses")}
 <main class="stack g20"><h1>All analyses</h1>
@@ -129,17 +154,18 @@ export function puzzlesPage(s: Shelf, by: "idea" | "analysis", nonce: string): s
   let groups: string;
   if (by === "idea") {
     // An idea gives the answer away, so it stays hidden until its puzzle was tried.
-    const known = (p: Trained) => (tried(progressOf(s, p)) && p.why && p.idea && s.ideas[p.idea] ? p.idea : "");
+    // A coach sees them all.
+    const known = (p: Trained) => ((!s.viewer.own || tried(progressOf(s, p))) && p.why && p.idea && s.ideas[p.idea] ? p.idea : "");
     const ideas = [...new Set(s.puzzles.map(known))].filter(Boolean).map((key) => ({ key, mine: s.puzzles.filter((p) => known(p) === key) })).sort((a, b) => missed(b.mine) - missed(a.mine));
-    groups = map(ideas, ({ key, mine }) => group(esc(s.ideas[key]!.name), `<p>${esc(s.ideas[key]!.ask)}</p><p class="small">${missed(mine) ? `<b class="red">You missed ${missed(mine)} of ${mine.length}</b>` : "<b>No misses</b>"}</p>`, mine, `?idea=${encodeURIComponent(key)}`))
+    groups = map(ideas, ({ key, mine }) => group(esc(s.ideas[key]!.name), `<p>${esc(s.ideas[key]!.ask)}</p><p class="small">${missed(mine) ? `<b class="red">${s.viewer.own ? "You" : esc(s.player)} missed ${missed(mine)} of ${mine.length}</b>` : "<b>No misses</b>"}</p>`, mine, `?idea=${encodeURIComponent(key)}`))
       + group(ideas.length ? "Idea still hidden" : "Solve a puzzle to see its idea", ideas.length ? '<p class="small">Solve a puzzle, and it moves to its idea.</p>' : "", s.puzzles.filter((p) => !known(p)), "");
   } else {
     groups = map(s.issues, (i) => group(`No. ${i.no}, ${longDate(i.date)}`, `<p><a href="${esc(editionPath(s.player, i.no))}">${esc(i.headline)}</a></p>`, ofAnalysis(s, i.no), `?analysis=${i.no}`))
-      + group("Not in an analysis", '<p class="small">These came before analyses had puzzles.</p>', s.puzzles.filter((p) => !p.analyses.length), "");
+      + group("Not in an analysis", '<p class="small">These were picked by hand, or came before analyses had puzzles.</p>', s.puzzles.filter((p) => !p.analyses.length), "");
   }
   const path = esc(sectionPath(s.player, "puzzles")), n = due(s);
   return page("Puzzles", `${bar(s, "puzzles")}
-<main class="stack g26"><div class="top"><div class="stack g5"><h1>All puzzles</h1><p>${plural(s.puzzles.length, "puzzle")} from your own games. ${n ? `${n} to solve today.` : s.puzzles.length ? "None left today." : ""}</p></div><div class="buttons">${solveButton(s, s.puzzles, "")}</div></div>
+<main class="stack g26"><div class="top"><div class="stack g5"><h1>All puzzles</h1><p>${plural(s.puzzles.length, "puzzle")} from ${whose(s)} own games. ${n ? `${n} to solve today.` : s.puzzles.length ? "None left today." : ""}</p></div><div class="buttons">${solveButton(s, s.puzzles, "")}</div></div>
 ${s.puzzles.length ? `<div class="toggle" role="group" aria-label="Group the puzzles"><a href="${path}"${by === "idea" ? ' aria-current="true"' : ""}>By idea</a><a href="${path}?by=analysis"${by === "analysis" ? ' aria-current="true"' : ""}>By analysis</a></div>${groups}
 <section class="group"><h2 class="h26">When a puzzle comes back</h2><p>Solve it on the first try and it stays away longer each time: 1 day, 3 days, 1 week, 2 weeks, 1 month, 3 months, then 6 months.</p><p>Miss it and it comes back the same day. After a hint, it comes back the next day.</p></section>` : "<p>The next analysis of single games adds its puzzles here.</p>"}
 </main>${SHAPES}${DAYS(nonce)}`, ".toggle a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;font-weight:600;font-size:15px;text-decoration:none}.toggle a[aria-current]{background:#161616;color:#FFFFFF}");
@@ -168,12 +194,12 @@ const TRAINER_STYLE = `
 // `scope` limits the page to some of the puzzles, and `start` is the one to open with.
 export function solvePage(s: Shelf, pick: { analysis?: number; idea?: string; puzzle?: string }, nonce: string): string {
   const scope = pick.analysis !== undefined ? ofAnalysis(s, pick.analysis) : pick.idea ? s.puzzles.filter((p) => p.idea === pick.idea) : null;
-  const of = pick.analysis !== undefined ? `Puzzles from analysis No. ${pick.analysis}` : pick.idea ? "Puzzles with one idea" : "All your puzzles";
+  const of = pick.analysis !== undefined ? `Puzzles from analysis No. ${pick.analysis}` : pick.idea ? "Puzzles with one idea" : s.viewer.own ? "All your puzzles" : `${whose(s)} puzzles`;
   if (!(scope ?? s.puzzles).length) return page("Puzzles", `${bar(s, "puzzles")}<main class="stack g14"><h1>No puzzles here</h1><p><a href="${esc(sectionPath(s.player, "puzzles"))}">See all puzzles</a></p></main>`);
   const data = {
     puzzles: s.puzzles.map((p, i) => ({ ...p, n: i + 1, side: side(p).toLowerCase() })), pieces: PIECES, gaps: GAPS, ideas: s.ideas, questions: s.questions,
-    progress: s.progress, clocks: s.clocks, scope: scope && scope.map((p) => p.id), start: pick.puzzle ?? null,
-    save: sectionPath(s.player, "progress"), all: sectionPath(s.player, "puzzles"), solve: sectionPath(s.player, "puzzles/solve"), analysis: editionPath(s.player, 0).slice(0, -1),
+    progress: s.viewer.own ? s.progress : {}, clocks: s.clocks, scope: scope && scope.map((p) => p.id), start: pick.puzzle ?? null,
+    save: s.viewer.own ? sectionPath(s.player, "progress") : null, name: s.viewer.own ? null : s.player, all: sectionPath(s.player, "puzzles"), solve: sectionPath(s.player, "puzzles/solve"), analysis: editionPath(s.player, 0).slice(0, -1),
   };
   return page("Solve puzzles", `${bar(s, "puzzles")}
 <main class="stack g8"><div class="facts"><span>${of}</span><b id="left"></b></div>
