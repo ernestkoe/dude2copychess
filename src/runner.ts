@@ -83,7 +83,7 @@ export class Runner {
     try {
       const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/analyze.yml/dispatches`, {
         method: "POST",
-        headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json", "user-agent": "Dude2CopyChess/1.0" },
+        headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json", "user-agent": "PawnG8/1.0" },
         body: JSON.stringify({ ref: "main", inputs: { minutes: String(minutes) } }),
         signal: AbortSignal.timeout(20_000),
       });

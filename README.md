@@ -1,11 +1,11 @@
-# Agentic Chess Kit (ACK)
+# PawnG8
 
 A Cloudflare Worker that does two things with chess.com's public API:
 
 - It collects your games by itself, and lets AI agents find and read them over [MCP](https://modelcontextprotocol.io).
 - It passes the API through to any client that has your access key, with no user-agent filter.
 
-It runs on Cloudflare's free plan. It is not affiliated with chess.com. The repository and the Worker keep their first name, `dude2copychess`, so that addresses do not change.
+It runs on Cloudflare's free plan. It is not affiliated with chess.com. The name is a pawn that reaches g8 and becomes a queen. The repository and the Worker keep their first name, `dude2copychess`, so that addresses do not change.
 
 ## Use it
 

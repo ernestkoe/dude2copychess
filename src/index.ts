@@ -1,4 +1,4 @@
-// Dude2CopyChess: a read-only proxy for chess.com's Published Data API.
+// PawnG8: a read-only proxy for chess.com's Published Data API.
 // Any client may use it, if it sends the access key.
 // Not affiliated with chess.com.
 
@@ -23,7 +23,7 @@ const CORS = {
   "access-control-expose-headers": "etag, last-modified, retry-after, content-disposition",
 };
 
-const help = (origin: string): string => `Dude2CopyChess
+const help = (origin: string): string => `PawnG8
 A read-only proxy for chess.com's public API. Not affiliated with chess.com.
 
 Every request below needs the owner's access key in this header:

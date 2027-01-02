@@ -115,7 +115,7 @@ function game(p: Puzzle, n: number, ideas: Ideas): string {
     return (i < 2 || !black ? numbered(number, black, move) : move) + (comment && ` { ${comment} }`);
   });
   const url = /^https:\/\/www\.chess\.com\/[\w/-]+$/.test(p.url ?? "") ? p.url : "?";
-  return `[Event "Agentic Chess Kit puzzles"]
+  return `[Event "PawnG8 puzzles"]
 [Site "${url}"]
 [Date "????.??.??"]
 [Round "${n}"]

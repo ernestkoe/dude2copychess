@@ -56,7 +56,7 @@ test("a full edition", () => {
   assert.match(text, /W No No Clear n/);
   assert.doesNotMatch(text, /undefined|null|NaN|After ten moves/);
   assert.doesNotMatch(html, /undefined|NaN/);
-  assert.match(html, /<title>ACK, Game analysis No. 2: Slow down.<\/title>/);
+  assert.match(html, /<title>PawnG8, Game analysis No. 2: Slow down.<\/title>/);
   assert.match(html, /<html lang="en">/);
   assert.match(html, /name="robots" content="noindex, nofollow"/);
   assert.match(html, /name="viewport"/);
@@ -219,7 +219,7 @@ test("the time zone of the machine makes no difference", () => {
 
 test("the message page", () => {
   const html = messagePage("Not found", "There is nothing here.");
-  assert.match(words(html), /Agentic Chess Kit Not found There is nothing here\./);
+  assert.match(words(html), /PawnG8 Not found There is nothing here\./);
   assert.doesNotMatch(html, /<script|\/paper/);
 });
 

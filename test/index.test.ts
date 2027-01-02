@@ -49,7 +49,7 @@ test("any or no user agent works, and ours is sent upstream", async () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("etag"), "x");
     const sent = calls.at(-1)!.init.headers;
-    assert.equal(sent["user-agent"], "Dude2CopyChess/1.0");
+    assert.equal(sent["user-agent"], "PawnG8/1.0");
     assert.equal(sent.cookie, undefined);
     assert.equal(sent.authorization, undefined);
   }
@@ -111,7 +111,7 @@ test("the contact address is sent upstream and never shown to clients", async ()
   env.CONTACT = "me@example.com";
   routes["/pub/player/bob"] = () => new Response("{}");
   const res = await get("/pub/player/bob");
-  assert.equal(calls[0]!.init.headers["user-agent"], "Dude2CopyChess/1.0 (contact: me@example.com)");
+  assert.equal(calls[0]!.init.headers["user-agent"], "PawnG8/1.0 (contact: me@example.com)");
   const shown = JSON.stringify([...res.headers]) + await res.text() + await (await get("/")).text();
   assert.ok(!shown.includes("me@example.com"));
 });
@@ -312,7 +312,7 @@ test("other spellings of the paths open nothing", async () => {
 });
 
 test("the home page sends a signed-in owner to the paper", async () => {
-  assert.match(await (await bare("/", { headers: forged })).text(), /^Dude2CopyChess/);
+  assert.match(await (await bare("/", { headers: forged })).text(), /^PawnG8/);
   signIn();
   for (const method of ["GET", "HEAD"]) {
     const res = await bare("/", { method });
