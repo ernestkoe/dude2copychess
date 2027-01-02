@@ -213,6 +213,16 @@ test("losing on time leaves no time, and a forced mate is a lead", async () => {
   assert.deepEqual([game.biggest_lead, game.lead_gone_on_move, game.least_time_left, game.opponent_least_time_left], [{ move: 1, pawns: "forced mate" }, 1, 0, 9]);
 });
 
+test("an analysis takes its examples only from its own kind of games", async () => {
+  insert("mistakes", { account: "bob", id: "blitz-1", ply: 1, mine: 1, severity: "blunder", phase: "opening", kind: "other", piece: "pawn", played: "1. e4", best: "1. d4", played_line: "a", best_line: "b", score_before: "+0.20", score_after: "-4.00", win_drop: 30, clock: 3, spent: 2, fen: "fen" });
+  const saved = (await tool("read_editions")).editions.length, example = { game: "blitz-1", text: "Text." }, refused = /"blitz-1" is a blitz game, and this analysis is of rapid games/;
+  const save = (more: object) => tool("save_edition", { ...PERIOD, date: "2027-01-10", edition: { ...edition("Kinds."), ...more } });
+  assert.match(await save({ positions: [{ game: "blitz-1", played: "1. e4" }] }), refused);
+  assert.match(await save({ lead: { ...edition("Kinds.").lead, example } }), refused);
+  assert.match(await save({ briefs: [{ kind: "note", head: "N", text: "t", confidence: "c", example }] }), refused);
+  assert.equal((await tool("read_editions")).editions.length, saved);
+});
+
 test("the steps are there as a skill and as a tool, and say the same", async () => {
   const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} } };
   const call = async (method: string, params: object = {}) => {

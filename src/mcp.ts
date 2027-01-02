@@ -462,16 +462,19 @@ export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, 
     if (record[0] === 0) throw new Error("There are no games in this period.");
     const marks = accounts.map(() => "?");
     const game = (id: string) => {
-      const row = sql.exec(`SELECT id AS game, url, ended_at, color, opponent, result FROM games WHERE id = ? AND account IN (${marks})`, id, ...accounts).toArray()[0];
+      const row = sql.exec(`SELECT id AS game, url, ended_at, color, opponent, result, time_class AS kind FROM games WHERE id = ? AND account IN (${marks})`, id, ...accounts).toArray()[0];
       if (!row) throw new Error(`There is no game "${id}". Use ids from find_games.`);
-      return { ...row, ended_at: iso(row.ended_at) };
+      const { kind, ...shown } = row;
+      if (kind !== time_class) throw new Error(`Game "${id}" is a ${kind} game, and this analysis is of ${time_class} games. Use an example from a ${time_class} game.`);
+      return { ...shown, ended_at: iso(row.ended_at) };
     };
     const withGame = <T extends { example?: { game: string; text: string } | undefined }>(item: T) => (item.example ? { ...item, example: { ...item.example, ...game(item.example.game) } } : item);
     const positions = edition.positions.map(({ game: id, played }) => {
+      const from = game(id);
       const row = sql.exec(
         `SELECT played, best, played_line, best_line, score_before, score_after, spent, fen FROM mistakes WHERE id = ? AND played = ? AND mine = 1 AND account IN (${marks})`, id, played, ...accounts).toArray()[0];
       if (!row) throw new Error(`There is no marked move "${played}" by the player in game "${id}". Use find_mistakes.`);
-      return { ...game(id), ...row };
+      return { ...from, ...row };
     });
     const { puzzle_ideas, ...told } = edition, found = puzzlesOf(sql, s);
     const puzzles = puzzle_ideas ? explain(puzzle_ideas, found, ideasOf(sql, player)) : { puzzles: found };
