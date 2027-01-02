@@ -42,14 +42,14 @@ const AT_ONCE = 5;
 
 // The puzzles of the saved analyses after one number, oldest first. Analyses can share games, and then
 // they repeat a puzzle under the same id. `letters` are the checklist questions that could have caught the mistake.
-export function savedPuzzles(sql: Sql, player: string, after: number) {
+export function savedPuzzles(sql: Sql, player: string, after: number, atOnce = AT_ONCE) {
   const rows = sql.exec(
     `SELECT no, date, json_extract(body, '$.puzzles') AS puzzles, json_extract(body, '$.ideas') AS ideas, json_extract(body, '$.checklist') AS checklist
-     FROM editions WHERE player = ? AND no > ? AND json_array_length(body, '$.puzzles') > 0 ORDER BY no LIMIT ${AT_ONCE + 1}`, player, after,
+     FROM editions WHERE player = ? AND no > ? AND json_array_length(body, '$.puzzles') > 0 ORDER BY no LIMIT ?`, player, after, atOnce + 1,
   ).toArray();
   return {
-    more: rows.length > AT_ONCE,
-    analyses: rows.slice(0, AT_ONCE).map(({ no, date, puzzles, ideas, checklist }) => {
+    more: rows.length > atOnce,
+    analyses: rows.slice(0, atOnce).map(({ no, date, puzzles, ideas, checklist }) => {
       const { questions, mistakes }: Partial<Checklist> = JSON.parse(checklist ?? "{}");
       return {
         no: no as number, date: date as string, ideas: JSON.parse(ideas ?? "{}") as Ideas,
@@ -61,6 +61,38 @@ export function savedPuzzles(sql: Sql, player: string, after: number) {
       };
     }),
   };
+}
+
+// What the trainer shows: each puzzle once, with the numbers of all the analyses that have it.
+export interface Trained extends Omit<Puzzle, "game" | "played_line"> {
+  letters?: string[]; analyses: number[]; opponent?: string; ended_at?: number;
+}
+
+// The same puzzle has one id everywhere: the number in the game's address, and the half-move.
+export const puzzleId = (p: Pick<Puzzle, "id" | "url">): string => {
+  const game = p.url?.match(/\/(\d+)\/?$/)?.[1], ply = p.id.match(/-(\d+)$/)?.[1];
+  return game && ply ? `${game}-${ply}` : p.id;
+};
+
+// Every puzzle of a player. The ones that came first stay first, so a puzzle keeps its number.
+// A few puzzles can be stored by hand, outside of any analysis, in extra_puzzles.
+export function allPuzzles(sql: Sql, player: string): { puzzles: Trained[]; questions: Record<string, string> } {
+  const found = new Map<string, Trained>(), games = new Map<string, string>(), questions: Record<string, string> = {};
+  const add = ({ game, played_line, ...p }: Puzzle & { letters?: string[] }, no?: number) => {
+    const id = puzzleId(p), had = found.get(id);
+    if (had && no !== undefined) had.analyses.push(no);
+    // Only a later analysis may explain it.
+    if (had) { if (!had.why && p.why) Object.assign(had, { idea: p.idea, why: p.why }); if (!had.letters && p.letters) had.letters = p.letters; }
+    else { found.set(id, { ...p, id, analyses: no === undefined ? [] : [no] }); games.set(id, p.url ?? ""); }
+  };
+  for (const row of sql.exec("SELECT puzzle FROM extra_puzzles WHERE player = ? ORDER BY rowid", player).toArray()) add(JSON.parse(row.puzzle));
+  for (const a of savedPuzzles(sql, player, 0, 1e6).analyses) {
+    Object.assign(questions, a.questions);
+    for (const p of a.puzzles) add(p, a.no);
+  }
+  const urls = [...new Set(games.values())].filter(Boolean);
+  const about = new Map(sql.exec("SELECT url, opponent, ended_at FROM games WHERE url IN (SELECT value FROM json_each(?))", JSON.stringify(urls)).toArray().map((g) => [g.url, g]));
+  return { questions, puzzles: [...found.values()].map((p) => { const g = about.get(p.url); return g ? { ...p, opponent: g.opponent, ended_at: g.ended_at } : p; }) };
 }
 
 const numbered = (at: number, black: boolean, move: string): string => `${at}${black ? "..." : "."} ${move}`;
