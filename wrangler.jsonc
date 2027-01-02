@@ -9,6 +9,10 @@
   // The collected games. A Durable Object needs no setup before the first deploy.
   "durable_objects": { "bindings": [{ "name": "LIBRARY", "class_name": "Library" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Library"] }],
+  // Where Stockfish runs: "cloudflare" for the machines of the Worker below, or "github".
+  // Without that Worker, leave out "services" and use "github".
+  "vars": { "RUNNER": "cloudflare" },
+  "services": [{ "binding": "STOCKFISH", "service": "ack-stockfish" }],
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true, "traces": { "enabled": true } }
 }
