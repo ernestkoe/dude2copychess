@@ -28,7 +28,7 @@ function game(n: number, end = NOW - HOUR, extra: Record<string, unknown> = {}) 
   };
 }
 
-function open(users = "Bob", secrets: Record<string, string> = {}) {
+function open(users = "Bob", secrets: Record<string, unknown> = {}) {
   const storage = {
     sql: {
       exec: (query: string, ...values: (string | number | null)[]) => {
@@ -357,6 +357,36 @@ test("the analysis starts for a new game at once, for old ones every three hours
 
   for (const n of [1, 2, 3]) await analysis(result(n));
   assert.deepEqual(await ran(24 * HOUR), []);
+});
+
+test("the machines on Cloudflare start for a new game at once, and more of them for a backlog", async () => {
+  const jobs: { key: string; machines: number; minutes: number }[] = [];
+  let answer = async () => ({ started: 1, problem: null as string | null });
+  const STOCKFISH = { start: (job: (typeof jobs)[number]) => { jobs.push(job); return answer(); } };
+  const ran = async (seconds: number) => { later(seconds); jobs.length = 0; await collect(); return jobs.map((j) => j.machines); };
+  // RUNNER decides, also when both are set up.
+  library = open("Bob", { RUNNER: "cloudflare", STOCKFISH, ANALYSIS_KEY: " key\n", RUNNER_REPO: "me/runner", RUNNER_TOKEN: "token" });
+  assert.deepEqual(await ran(0), [1]);
+  assert.deepEqual(jobs[0], { key: "key", machines: 1, minutes: 30 });
+  assert.deepEqual(await ran(300), []);
+  months["2026/12"]!.push(game(2, Date.now() / 1000));
+  assert.deepEqual(await ran(300), [1]);
+
+  // A job has both games now. They come back if it gives no answer.
+  await analysis();
+  assert.deepEqual(await ran(900), []);
+  assert.deepEqual(await ran(1000), [1]);
+
+  for (let n = 3; n <= 43; n++) months["2026/12"]!.push(game(n, Date.now() / 1000));
+  assert.deepEqual(await ran(900), [3]);
+
+  answer = async () => ({ started: 0, problem: "This month's limit is used up." });
+  assert.deepEqual(await ran(900), [3]);
+  assert.match((await tool("collection_status")).analysis_problem, /limit/);
+  assert.deepEqual(await ran(900), []);
+  answer = async () => { throw new Error("gone"); };
+  assert.deepEqual(await ran(1000), [3]);
+  assert.match((await tool("collection_status")).analysis_problem, /could not be started: gone/);
 });
 
 test("mistakes can be found and counted", async () => {
