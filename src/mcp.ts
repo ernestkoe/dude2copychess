@@ -16,7 +16,7 @@ import { puzzlesOf, savedPuzzles } from "./puzzles.ts";
 import type { Runner } from "./runner.ts";
 import { SKILL } from "./skill.ts";
 
-const INSTRUCTIONS = `Chess games that the owner played on chess.com, collected automatically.
+const INSTRUCTIONS = `PawnG8 holds the chess games that the owner played on chess.com, collected automatically.
 Start with summarize_games or find_games, then read chosen games with get_games.
 Stockfish analyzes each game soon after it ends, and older games a few at a time. To find habits worth fixing, start with
 summarize_mistakes, look at examples with find_mistakes, and read whole games with get_analysis.
@@ -133,7 +133,7 @@ let skills: Promise<SkillCatalog> | undefined;
 
 export async function mcpServer(sql: Sql, collector: Collector, runner: Runner, origin: string): Promise<McpServer> {
   skills ??= SkillCatalog.load(memorySkillFiles({ "make-edition/SKILL.md": SKILL }), { strict: true });
-  const server = new McpServer({ name: "dude2copychess", version: "1.1.0" }, { instructions: INSTRUCTIONS, extensions: [await skills] });
+  const server = new McpServer({ name: "dude2copychess", title: "PawnG8", version: "1.1.0" }, { instructions: INSTRUCTIONS, extensions: [await skills] });
 
   // Picks the accounts and looks for new games, so an agent sees a game that just ended.
   const ready = async (account: string | undefined): Promise<string[]> => {

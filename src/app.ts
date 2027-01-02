@@ -75,7 +75,8 @@ const STYLE = `
 .entry h2 a,.lead-link{text-decoration:none}.entry h2 a:hover,.lead-link:hover{text-decoration:underline;text-decoration-thickness:1px}
 @media(min-width:760px){.front{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}.front>*+*{border-left:1px solid #161616;padding-left:40px}.entry{grid-template-columns:150px minmax(0,1fr) auto}}
 @media(max-width:759px){.front>*+*{order:-1;border-bottom:4px double #161616;padding-bottom:24px}}
-@media(max-width:600px){.brand span{display:none}.brand abbr{display:inline}.bar{flex-wrap:nowrap;gap:12px}.bar nav{gap:0 18px;flex-wrap:nowrap;white-space:nowrap}.cards{gap:22px 16px;grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
+@media(max-width:600px){.brand span{display:none}.brand abbr{display:inline}.brand{flex:none;font-size:20px}.bar{flex-wrap:nowrap;gap:12px}.bar nav{gap:0 12px;flex-wrap:nowrap;white-space:nowrap}.cards{gap:22px 16px;grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}}
+@media(max-width:380px){.bar{flex-wrap:wrap;gap:0}.bar nav{gap:0 18px}}
 `;
 
 const bar = (s: Shelf, here: Parameters<typeof nav>[1]): string =>

@@ -5,8 +5,9 @@ import { moveSquares } from "./habits.ts";
 import { PIECES } from "./pieces.ts";
 
 // The only place in src/ with the name of the product.
-export const PAPER = "Agentic Chess Kit";
-export const SHORT = "ACK";
+export const PAPER = "PawnG8";
+// For page titles and narrow screens. The name is short enough to be used there in full.
+export const SHORT = PAPER;
 
 export interface View {
   edition: Record<string, any>; // the saved body, parsed

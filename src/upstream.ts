@@ -1,7 +1,7 @@
 // How this app calls chess.com's Published Data API.
 
 export const UPSTREAM = "https://api.chess.com";
-const APP = "Dude2CopyChess/1.0";
+const APP = "PawnG8/1.0";
 const DAY = 86400;
 
 // These are optional, so they are declared here and not in wrangler.jsonc.
