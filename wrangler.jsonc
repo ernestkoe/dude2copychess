@@ -17,6 +17,10 @@
     { "tag": "v1", "new_sqlite_classes": ["Library"] },
     { "tag": "v2", "new_sqlite_classes": ["Directory"] }
   ],
+  // Where Stockfish runs: "cloudflare" for the machines of the Worker below, or "github".
+  // Without that Worker, leave out "services" and use "github".
+  "vars": { "RUNNER": "cloudflare" },
+  "services": [{ "binding": "STOCKFISH", "service": "ack-stockfish" }],
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true, "traces": { "enabled": true } }
 }
